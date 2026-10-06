@@ -6,10 +6,10 @@
 
 1. 이 폴더를 압축 해제하고 GitHub의 새 저장소에 올립니다. `.env.local`, 데이터 백업, `node_modules`는 올리지 않습니다.
 2. Turso에서 새 데이터베이스를 만들고 연결 URL과 인증 토큰을 발급합니다.
-3. Vercel에서 GitHub 저장소를 Import합니다. Framework는 **Next.js**, Root Directory는 이 폴더입니다. Build Command는 `npm run build`, Install Command는 `npm ci`, Node.js는 **22.x**로 설정합니다.
+3. Vercel에서 GitHub 저장소를 Import합니다. Framework는 **Next.js**, Root Directory는 이 폴더입니다. Build Command는 `vercel.json`의 기본 설정(`node scripts/vercel-build.mjs`), Install Command는 `npm ci`, Node.js는 **22.x**로 설정합니다.
 4. Vercel의 Storage에서 **Private Vercel Blob** 저장소를 만들고 프로젝트와 연결합니다. 공개 저장소를 선택하지 않습니다. 서버 사진 API가 로그인과 모임 권한을 확인한 뒤 이미지를 전달합니다.
 5. 아래 환경변수를 Vercel의 Production 환경에 설정합니다. 설정 후 다시 배포해야 반영됩니다.
-6. 로컬에서 아래 데이터베이스 초기화를 한 번 실행하고 Vercel에서 Deploy합니다.
+6. Vercel에서 Deploy합니다. Production 배포 빌드는 데이터베이스 마이그레이션을 자동 적용합니다. Preview 빌드는 자동 적용하지 않습니다.
 7. 배포한 `https://….vercel.app` 주소를 시크릿 창에서 확인하고 제출합니다. 프로젝트의 Deployment Protection에 방문자 인증이 켜져 있다면 제출할 배포의 공개 접근 설정을 조정합니다. 앱 자체의 모임 로그인 화면은 그대로 표시됩니다.
 
 ## 환경변수
@@ -38,7 +38,7 @@ npm run db:migrate
 npm run dev
 ```
 
-`http://localhost:3000`으로 접속합니다. 초기화 명령은 적용된 SQL과 체크섬을 기록하므로 같은 데이터베이스에 다시 실행해도 이미 적용한 변경을 반복하지 않습니다. 배포 빌드는 데이터베이스를 자동으로 변경하지 않습니다.
+`http://localhost:3000`으로 접속합니다. 초기화 명령은 적용된 SQL과 체크섬을 기록하므로 같은 데이터베이스에 다시 실행해도 이미 적용한 변경을 반복하지 않습니다. 일반 `npm run build`는 데이터베이스를 변경하지 않습니다. Vercel Production 빌드는 `scripts/vercel-build.mjs`로 미적용 마이그레이션만 자동 적용합니다.
 
 ```sh
 npm run typecheck
