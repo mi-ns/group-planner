@@ -1,0 +1,1 @@
+ALTER TABLE `shared_goals` ADD `event_date` text;

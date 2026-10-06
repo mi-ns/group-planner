@@ -1,0 +1,60 @@
+import { env } from "@/lib/runtime";
+import { cookies, headers } from "next/headers";
+
+const COOKIE = "harumate_session";
+const SESSION_DAYS = 30;
+const DB = env.DB!;
+
+export type MemberSession = { groupId: string; userId: string; name: string };
+
+function hex(bytes: Uint8Array) {
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+function randomHex(size: number) {
+  return hex(crypto.getRandomValues(new Uint8Array(size)));
+}
+async function sha256(value: string) {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
+}
+export async function hashPin(pin: string, salt: string) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  return hex(new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(salt), iterations: 100000, hash: "SHA-256" }, key, 256)));
+}
+export const newSalt = () => randomHex(16);
+
+export async function getMemberSession(): Promise<MemberSession | null> {
+  const authorization = (await headers()).get("authorization");
+  const bearer = authorization?.startsWith("Bearer ") ? authorization.slice(7) : null;
+  const token = bearer || (await cookies()).get(COOKIE)?.value;
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
+  const row = await DB.prepare("SELECT s.group_id AS groupId, s.user_id AS userId, m.name FROM sessions s JOIN members m ON m.group_id = s.group_id AND m.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND m.kicked_at IS NULL")
+    .bind(await sha256(token), new Date().toISOString()).first<MemberSession>();
+  return row ?? null;
+}
+
+export async function createMemberSession(groupId: string, userId: string) {
+  const token = randomHex(32);
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
+  await DB.prepare("INSERT INTO sessions (token_hash, group_id, user_id, expires_at) VALUES (?, ?, ?, ?)")
+    .bind(await sha256(token), groupId, userId, expiresAt).run();
+  (await cookies()).set(COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: SESSION_DAYS * 86400 });
+  return token;
+}
+
+export async function clearMemberSession() {
+  const authorization = (await headers()).get("authorization");
+  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : (await cookies()).get(COOKIE)?.value;
+  if (token) await DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
+  (await cookies()).delete(COOKIE);
+}
+
+export async function sameOrigin(request: Request) {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  // Next.js can represent the internal server URL as localhost. Compare the
+  // browser origin against the incoming host, using Vercel's trusted proxy host.
+  const url = new URL(request.url);
+  const host = (process.env.VERCEL ? request.headers.get("x-forwarded-host") : null) || request.headers.get("host") || url.host;
+  const protocol = process.env.VERCEL ? "https:" : url.protocol;
+  return origin === `${protocol}//${host}`;
+}

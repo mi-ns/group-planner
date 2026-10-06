@@ -1,0 +1,43 @@
+{
+  "created": "2026-10-06",
+  "source": "OpenAI built-in image generation",
+  "usage": "Group planner profile presets",
+  "assets": [
+    {
+      "file": "public/avatar-fox-original.webp",
+      "animal": "fox",
+      "brief": "Original friendly front-facing animal bust, centered for circular avatar, white or light cool background, no text, logos or identifiable copyrighted character resemblance."
+    },
+    {
+      "file": "public/avatar-penguin-original.webp",
+      "animal": "penguin",
+      "brief": "Original friendly front-facing animal bust, centered for circular avatar, white or light cool background, no text, logos or identifiable copyrighted character resemblance."
+    },
+    {
+      "file": "public/avatar-bear-original.webp",
+      "animal": "bear",
+      "brief": "Original friendly front-facing animal bust, centered for circular avatar, white or light cool background, no text, logos or identifiable copyrighted character resemblance."
+    },
+    {
+      "file": "public/avatar-rabbit-original.webp",
+      "animal": "rabbit",
+      "brief": "Original friendly front-facing animal bust, centered for circular avatar, white or light cool background, no text, logos or identifiable copyrighted character resemblance."
+    },
+    {
+      "file": "public/avatar-cat-original.webp",
+      "animal": "cat",
+      "brief": "Original friendly front-facing animal bust, centered for circular avatar, white or light cool background, no text, logos or identifiable copyrighted character resemblance."
+    },
+    {
+      "file": "public/avatar-dog-original.webp",
+      "animal": "dog",
+      "brief": "Original friendly front-facing animal bust, centered for circular avatar, white or light cool background, no text, logos or identifiable copyrighted character resemblance."
+    },
+    {
+      "file": "public/avatar-otter-original.webp",
+      "animal": "otter",
+      "brief": "Original friendly front-facing animal bust, centered for circular avatar, white or light cool background, no text, logos or identifiable copyrighted character resemblance."
+    }
+  ],
+  "notes": "Assets are generated illustrations. Generation does not establish exclusive copyright or guarantee absence of third-party rights. Replaces legacy assets whose provenance could not be verified."
+}

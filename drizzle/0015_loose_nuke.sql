@@ -1,0 +1,1 @@
+ALTER TABLE `members` ADD `blocked_at` text;
