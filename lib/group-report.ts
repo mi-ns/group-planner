@@ -163,8 +163,8 @@ const reportVoices = {
   },
   streak: {
     titles: ["출석부는 두껍게 썼습니다", "달력에 자주 등장한 사람", "연속 기록의 지분 확보", "빈 날짜를 줄이는 운영", "꾸준함은 증거로 제출", "기록란에 자리 잡은 이름"],
-    takes: ["자주 등장한 사실은 확실합니다. 하지만 출석 도장과 목표 완료 도장은 다른 도장이므로 둘을 한 번에 찍어드릴 수는 없습니다.", "꾸준히 기록했다는 주장은 통과입니다. 그 다음 질문은 그 기록이 정해 둔 목표량까지 닿았느냐는 것이고, 여기서 채점을 끝낼 수는 없습니다.", "기록을 이어간 끈기는 숫자로 남았습니다. 다만 연속 기록 하나로 다른 목표의 빈칸까지 덮으려 하면 결산이 지나치게 관대해집니다."],
-    steps: ["다음 기간에는 기록을 이어가는 것과 목표량을 채우는 것을 함께 확인해 보세요.", "다음에는 가장 꾸준히 기록한 목표부터 완료 회차까지 연결되는지 점검해 보세요."],
+    takes: ["출석부는 성실하게 채웠습니다. 그런데 완료 도장까지 출석 보너스로 받으려 하면 계산이 너무 편리해집니다.", "꾸준함을 증명하는 데는 성공했습니다. 이제 그 꾸준함이 목표량까지 배달됐는지 확인할 차례이지, 출석 확인에서 시상식을 열 때는 아닙니다.", "연속 기록은 훌륭한 간판입니다. 다만 간판을 크게 달았다고 목표별 실적까지 같이 커지지는 않습니다.", "기록 횟수는 자기소개를 충분히 했습니다. 결산 자리에서도 같은 숫자만 반복하면 정작 얼마나 끝냈는지 묻는 질문을 피해 가게 됩니다.", "달력은 꽤 부지런해 보입니다. 하지만 채운 날짜 수로 목표 완료까지 퉁치면 성적표에 출석 점수만 적는 셈입니다.", "꾸준히 등장한 공은 인정합니다. 그래도 기록의 연속성이 목표량과의 차이를 지워주는 할인 쿠폰은 아닙니다."],
+    steps: ["다음에는 자주 기록한 목표 하나를 골라 완료 회차까지 함께 확인하세요.", "다음 결산에는 연속 일수 옆에 완료한 회차도 같이 제출해 보세요.", "가장 오래 이어간 목표가 정해 둔 분량에도 맞는지 점검해 보세요.", "새 목표를 보태기 전에 기존 목표 하나의 완료 비율부터 확인하세요.", "다음 기간에는 기록한 날 수와 목표량을 채운 날 수를 나란히 비교해 보세요.", "지금의 기록 습관을 유지하면서 목표 하나의 분량이 현실적인지 검토하세요."],
   },
   ordinary: {
     titles: ["기록은 냈고 평가는 별개", "출연은 했으니 결산 시작", "과정과 완료 사이 점검", "목표 앞에서 숫자로 대화", "기록장을 펼칠 차례", "좋은 의도는 집계 제외"],
@@ -193,7 +193,15 @@ export function ruleReport(f: ReportFacts): ReportWriting {
     const variant = variants.find(i => !usedTitles.has(voice.titles[i])) ?? variants[0];
     const title = voice.titles[variant]; usedTitles.add(title);
     const evidenceIds = [`${p.id}-records`, `${p.id}-completion`];
-    const opening = `이 기간에 ${p.activeDays}일 동안 목표 기록 ${p.records}건을 남겼고, 가장 길게 이어진 기록은 ${p.streak}일입니다.`;
+    const openings = [
+      `달력에 남긴 흔적은 ${p.activeDays}일, 목표 기록은 ${p.records}건입니다. 최장 연속 기록은 ${p.streak}일입니다.`,
+      `${p.records}건의 기록이 ${p.activeDays}일에 걸쳐 쌓였습니다. 그중 가장 길게 이어진 구간은 ${p.streak}일입니다.`,
+      `이번 결산은 ${p.streak}일의 최장 연속 기록부터 보겠습니다. 전체로는 ${p.activeDays}일 동안 ${p.records}건을 남겼습니다.`,
+      `기록이 있는 날 ${p.activeDays}일과 남긴 기록 ${p.records}건이 이번 자료입니다. 연속 기록은 최장 ${p.streak}일입니다.`,
+      `${p.activeDays}일 동안 남긴 ${p.records}건이 이번 활동의 증거입니다. 기록이 끊기지 않은 최장 구간은 ${p.streak}일입니다.`,
+      `숫자부터 펼치면 목표 기록 ${p.records}건, 기록한 날 ${p.activeDays}일입니다. 최장 ${p.streak}일을 이어갔습니다.`,
+    ];
+    const opening = openings[variant];
     let detail = p.total ? `끝난 ${p.total}회차 중 ${p.done}회차를 채워 달성률은 ${p.rate}%이며, ${p.total - p.done}회차는 목표량에 닿지 않았습니다.` : "평가할 종료 회차가 없어 달성 실패 여부는 판단하지 않습니다.";
     if (kind === "sunday" || kind === "late") { detail += kind === "sunday" ? ` 전체 기록의 ${p.sundayPercent}%가 일요일 활동 기록입니다.` : ` 전체 기록의 ${p.latePercent}%가 기간 마지막 1/4의 활동 기록입니다.`; evidenceIds.push(`${p.id}-timing`); }
     else if (kind === "decline" || kind === "growth") { detail += ` 현재 목표 기준 이전 기간 ${p.previousRecords}건과 비교한 결과입니다.`; evidenceIds.push(`${p.id}-previous`); }
@@ -203,7 +211,7 @@ export function ruleReport(f: ReportFacts): ReportWriting {
       if (goal) { detail += ` 세부 기록에는 ‘${goal.label}’가 남았습니다.`; evidenceIds.push(goal.id); }
     }
     const take = voice.takes[variant % voice.takes.length];
-    const step = voice.steps[Math.floor(variant / voice.takes.length) % voice.steps.length];
+    const step = voice.steps[(voice.steps.length === 6 ? variant : Math.floor(variant / voice.takes.length)) % voice.steps.length];
     return { memberId: p.id, title, comment: `${opening} ${detail}\n\n${take} ${step}`, evidenceIds };
   });
   const headline = !f.recordCount ? "결산하려고 모였는데 증거가 없습니다."

@@ -50,15 +50,25 @@ export function reportModelInput(facts: ReportFacts) {
   // No raw posts, avatars, auth information, private goals, or real user IDs.
   return { ...facts, people: facts.people.map(({ avatar: _avatar, ...person }) => person) };
 }
-const string = { type: "string" };
-const strings = { type: "array", items: string };
+const string = { type: "string", minLength: 1 };
+const heading = { ...string, maxLength: 100 };
+const bodyText = { ...string, maxLength: 600 };
+const strings = (ids: string[]) => ({ type: "array", minItems: 1, maxItems: 4, items: { type: "string", enum: ids } });
 const object = (properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
-export const reportJsonSchema = object({
-  headline: string, summary: string,
-  cards: { type: "array", items: object({ memberId: string, title: string, comment: string, evidenceIds: strings }) },
-  pattern: object({ title: string, comment: string, evidenceIds: strings }),
-  next: object({ title: string, body: string }),
-});
+export function reportJsonSchema(facts: ReportFacts) {
+  return object({
+    headline: heading, summary: bodyText,
+    cards: { type: "array", minItems: facts.people.length, maxItems: facts.people.length,
+      items: { anyOf: facts.people.map(person => object({
+        memberId: { type: "string", enum: [person.id] },
+        title: { ...string, maxLength: 28 },
+        comment: { type: "string", minLength: 120, maxLength: 600 },
+        evidenceIds: strings(person.facts.map(fact => fact.id)),
+      })) } },
+    pattern: object({ title: heading, comment: bodyText, evidenceIds: strings(facts.facts.map(fact => fact.id)) }),
+    next: object({ title: heading, body: bodyText }),
+  });
+}
 export const REPORT_INSTRUCTIONS = `당신은 그룹 플래너의 결산 에디터다. 한국어 존댓말로, 친한 친구들이 서로 읽고 웃을 수 있게 건조하고 신랄하게 쓴다. 리포트 이름에 말투나 강도를 나타내는 수식어를 붙이지 않는다.
 사용자는 뻔한 격려와 짧은 상장 문구가 아니라, 본인의 기록을 보고 "이건 반박 못 하겠다"고 느낄 만큼 구체적인 비판을 원한다. 과도한 목표, 낮은 달성률, 기록의 편중, 이전 기간과의 차이를 직설적으로 짚는다. 무조건 칭찬으로 봉합하지 않는다.
 말투 예시(그대로 돌려 쓰지 말 것): "목표량에는 자신감이 들어갔고, 기록에는 그 자신감이 빠졌습니다.", "출석은 했는데 완료는 따로 놀고 있습니다. 로그인 보너스로 목표까지 달성되지는 않습니다." 두 번째 예시의 로그인은 비유일 뿐 실제 로그인 정보를 안다는 식으로 쓰지 않는다.
@@ -87,7 +97,7 @@ export async function generateReportWriting(facts: ReportFacts, apiKey: string):
     signal: AbortSignal.timeout(45000),
     body: JSON.stringify({ model: REPORT_MODEL(), store: false, instructions: REPORT_INSTRUCTIONS, input,
       reasoning: { effort: "low" }, max_output_tokens: 8000,
-      text: { format: { type: "json_schema", name: "group_report", strict: true, schema: reportJsonSchema } },
+      text: { format: { type: "json_schema", name: "group_report", strict: true, schema: reportJsonSchema(facts) } },
     }),
   });
   if (!response.ok) {

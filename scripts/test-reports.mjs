@@ -38,6 +38,14 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     if (fakeKind === 'timeout') throw Object.assign(new Error('SECRET-PROVIDER-DETAIL'), { name: 'TimeoutError' });
     if (fakeKind === 'incomplete') return Response.json({ status: 'incomplete', output: [] });
     const f = JSON.parse(request.input), writing = calculations.ruleReport(f);
+    const schema = request.text.format.schema.properties;
+    assert.equal(schema.cards.minItems, f.people.length); assert.equal(schema.cards.maxItems, f.people.length);
+    schema.cards.items.anyOf.forEach((card, i) => {
+      assert.deepEqual(card.properties.memberId.enum, [f.people[i].id]);
+      assert.equal(card.properties.comment.minLength, 120); assert.equal(card.properties.comment.maxLength, 600);
+      assert.deepEqual(card.properties.evidenceIds.items.enum, f.people[i].facts.map(fact => fact.id));
+    });
+    assert.deepEqual(schema.pattern.properties.evidenceIds.items.enum, f.facts.map(fact => fact.id));
     if (fakeKind === 'wrong-evidence') writing.cards[0].evidenceIds = ['secret-goal'];
     if (fakeKind === 'repeated-title') writing.cards[1].title = writing.cards[0].title;
     if (fakeKind === 'too-short') writing.cards[0].comment = '기록을 더 남겨 주세요.';
