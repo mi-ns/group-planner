@@ -36,6 +36,9 @@ const writingSchema = z.object({
 
 export function validateReportWriting(value: unknown, facts: ReportFacts): ReportWriting {
   const writing = writingSchema.parse(value);
+  // A model can accidentally quote closing JSON punctuation inside a string.
+  // Apply on cached responses too, without another paid generation.
+  for (const card of writing.cards) card.comment = card.comment.replace(/[\s}\],]+$/u, "");
   if (writing.cards.length !== facts.people.length || new Set(writing.cards.map(c => c.memberId)).size !== facts.people.length) throw new Error("Report member mismatch");
   const normalized = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, "");
   if (new Set(writing.cards.map(c => normalized(c.title))).size !== writing.cards.length || new Set(writing.cards.map(c => normalized(c.comment))).size !== writing.cards.length) throw new Error("Report repeats member commentary");

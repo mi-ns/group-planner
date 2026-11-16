@@ -127,6 +127,8 @@ for (const traits of [
   });
   const writing = calculations.ruleReport(sample);
   validateReportWriting(writing, sample);
+  const withTrailingSyntax = plain(writing); withTrailingSyntax.cards[0].comment += '}],';
+  assert.equal(validateReportWriting(withTrailingSyntax, sample).cards[0].comment, writing.cards[0].comment);
   assert.equal(new Set(writing.cards.map(c => c.title)).size, 6, 'Identical member patterns still need distinct titles');
   assert.equal(new Set(writing.cards.map(c => c.comment)).size, 6, 'Identical member patterns still need distinct commentary');
   assert.ok(writing.cards.every(c => c.comment.includes('\n\n') && c.comment.length >= 120 && c.comment.length <= 600));
