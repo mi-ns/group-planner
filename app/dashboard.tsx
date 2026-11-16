@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { ArrowRight, Bell, Camera, Check, Copy, LockKeyhole, Pencil, Plus, RotateCw, Sparkles, Trash2, Users, X, Megaphone, Crown } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import CalendarPanel, { DayEditor, quickAmounts, type CalendarRecord } from "@/app/calendar-panel";
-import AnalysisPanel from "@/components/analysis-panel";
 import GroupOwnerPanel from "@/components/group-owner-panel";
 import SiteMenu from "@/components/site-menu";
 import SwipeGoal from "@/components/swipe-goal";
@@ -15,8 +15,12 @@ import GoalIcon from "@/components/goal-icon";
 import GoalIconPicker from "@/components/goal-icon-picker";
 import ProfileAvatar, { characterAvatars } from "@/components/profile-avatar";
 import { readApiResponse } from "@/lib/api-response";
-import AvatarCropper from "@/components/avatar-cropper";
 import ActivityFeed, { type Activity, type PostGoal } from "@/components/activity-feed";
+
+const AnalysisPanel = dynamic(() => import("@/components/analysis-panel"), {
+  loading: () => <div className="analysis-empty" role="status">기록을 분석하고 있습니다…</div>,
+});
+const AvatarCropper = dynamic(() => import("@/components/avatar-cropper"));
 
 type Group = { id: string; name: string; inviteCode: string; ownerId: string; deputyId: string | null };
 type Member = { userId: string; name: string; avatar: string | null; stampShapes?: Record<"daily" | "weekly" | "monthly" | "meeting", string> | null };
@@ -175,7 +179,9 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     } catch (cause) { if (author === postAuthorRef.current) setActivityError(cause instanceof Error ? cause.message : "게시물을 불러오지 못했습니다."); }
     finally { if (author === postAuthorRef.current) setActivityLoading(false); }
   }
-  useEffect(() => { postAuthorRef.current = ""; setPostAuthor(""); setActivities([]); void loadActivities(groupId, true); }, [groupId, loadActivities]);
+  // The board load below starts the first feed request. Reset only here so
+  // entering a group does not fetch the same posts a second time.
+  useEffect(() => { postAuthorRef.current = ""; postPagedRef.current = false; setPostAuthor(""); setActivities([]); setNextPostCursor(null); setActivityError(""); setActivityLoading(true); }, [groupId, loadActivities]);
   useEffect(() => {
     try { setReminderEnabled(localStorage.getItem("harumate_reminder") === "on"); } catch { /* Storage may be disabled. */ }
   }, []);
@@ -199,7 +205,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     return () => { cancelled = true; };
   }, [user]);
 
-  const load = useCallback(async (selected: string, quiet = false) => {
+  const load = useCallback(async (selected: string, quiet = false, refreshActivities = true) => {
     if (!member) return;
     if (!quiet) { setLoading(true); setError(""); }
     try {
@@ -208,7 +214,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
       if (response.status === 401) {setAccessRevoked(true);setOwnerOpen(false);setDialog(null);setBoard({groups:[],members:[],goals:[],checkins:[],sharedGoals:[],sharedParticipants:[],sharedCheckins:[],calendarRecords:[],today:""});setActivities([]);setError("모임 연결이 해제되었습니다. 다시 참여하려면 모임 코드와 닉네임·PIN을 입력해 주세요.");return;}
       if (!response.ok) throw new Error(data.error);
       setAccessRevoked(false);setBoard(data);
-      void loadActivities(selected || data.groups[0]?.id || "");
+      if (refreshActivities) void loadActivities(selected || data.groups[0]?.id || "");
       if (!selected && data.groups.length) setGroupId(data.groups[0].id);
     } catch (cause) { if (!quiet) setError(cause instanceof Error ? cause.message : "불러오지 못했습니다."); }
     finally { if (!quiet) setLoading(false); }
@@ -216,7 +222,16 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   useEffect(() => { void Promise.resolve().then(() => load(groupId)); }, [load, groupId]);
   useEffect(() => {
     if (!member || !groupId) return;
-    const refresh = () => { if (document.visibilityState === "visible") void load(groupId, true); };
+    let refreshing = false;
+    let lastRefresh = 0;
+    // Switching back to a tab can emit focus and visibilitychange together.
+    // Keep the existing 15-second cadence while coalescing those background events.
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || refreshing || Date.now() - lastRefresh < 1000) return;
+      refreshing = true;
+      lastRefresh = Date.now();
+      void load(groupId, true).finally(() => { refreshing = false; });
+    };
     const timer = window.setInterval(refresh, 15000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -480,7 +495,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
         {error && <div className="error-banner" role="alert">{error}<button aria-label="오류 닫기" onClick={() => setError("")}><X size={16}/></button></div>}
         {loading && !board.groups.length ? <div className="empty-card">모임을 불러오는 중입니다…</div> : !board.groups.length ? <section className="empty-card first-group"><div className="empty-icon"><Sparkles size={29}/></div><h2>모임을 불러오지 못했습니다</h2><button className="subtle-button" onClick={() => void load(groupId)}>다시 시도</button></section> : <>
           <div className="board-utility"><div className="group-identity"><Users size={17}/><strong>{group?.name}</strong><span>{activeMembers.filter(m => !m.name.startsWith("방문자-")).length}명</span></div><div className="board-utility-actions"><button type="button" className="trash-open-button" aria-label="휴지통 열기" title="휴지통" onClick={() => setTrashOpen(true)}><Trash2 size={16}/></button><button className="refresh-button" aria-label="목표 새로고침" title="새로고침" onClick={() => void load(groupId, true)}><RotateCw size={18}/></button></div></div>
-          {screen === "analysis" ? <AnalysisPanel groupId={groupId} viewerId={member.id} authHeaders={authHeaders}/> : screen === "calendar" ? <CalendarPanel month={calendarMonth} selectedDate={selectedDate} today={today} viewerId={member.id} members={activeMembers.filter(m => !m.name.startsWith("방문자-"))} sharedGoals={board.sharedGoals} personalGoals={board.goals} participants={board.sharedParticipants} records={board.calendarRecords} onMonth={month => { setCalendarMonth(month); setSelectedDate(month === today.slice(0, 7) ? today : `${month}-01`); }} onDay={setSelectedDate} canEdit={!member.name.startsWith("방문자-")} saving={saving} onRegister={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }} onSaveStamps={(userId, stampShapes) => act({ action: "setStampShapes", groupId, userId, stampShapes })} onSaveDay={(userId, date, entries) => act({ action: "saveDayRecords", groupId, userId, date, entries })}/> : screen === "activity" ? <ActivityFeed members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} selectedAuthor={postAuthor} onAuthor={selectPostAuthor} activities={activities} loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 게시물을 볼 수 있어요." : activityError} viewerId={member.id} canPost={!member.name.startsWith("방문자-")} goals={postGoals} records={postRecords} authHeaders={authHeaders} onSaved={async () => { postAuthorRef.current = ""; setPostAuthor(""); await loadActivities(groupId, true); await load(groupId, true); }} onChanged={(id, reaction) => setActivities(current => reaction ? current.map(item => item.id === id ? { ...item, ...reaction } : item) : current.filter(item => item.id !== id))} nextCursor={nextPostCursor} onMore={morePosts}/> : <>
+          {screen === "analysis" ? <AnalysisPanel groupId={groupId} viewerId={member.id} authHeaders={authHeaders}/> : screen === "calendar" ? <CalendarPanel month={calendarMonth} selectedDate={selectedDate} today={today} viewerId={member.id} members={activeMembers.filter(m => !m.name.startsWith("방문자-"))} sharedGoals={board.sharedGoals} personalGoals={board.goals} participants={board.sharedParticipants} records={board.calendarRecords} onMonth={month => { setCalendarMonth(month); setSelectedDate(month === today.slice(0, 7) ? today : `${month}-01`); }} onDay={setSelectedDate} canEdit={!member.name.startsWith("방문자-")} saving={saving} onRegister={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }} onSaveStamps={(userId, stampShapes) => act({ action: "setStampShapes", groupId, userId, stampShapes })} onSaveDay={(userId, date, entries) => act({ action: "saveDayRecords", groupId, userId, date, entries })}/> : screen === "activity" ? <ActivityFeed members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} selectedAuthor={postAuthor} onAuthor={selectPostAuthor} activities={activities} loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 게시물을 볼 수 있어요." : activityError} viewerId={member.id} canPost={!member.name.startsWith("방문자-")} goals={postGoals} records={postRecords} authHeaders={authHeaders} onSaved={async () => { postAuthorRef.current = ""; setPostAuthor(""); await loadActivities(groupId, true); await load(groupId, true, false); }} onChanged={(id, reaction) => setActivities(current => reaction ? current.map(item => item.id === id ? { ...item, ...reaction } : item) : current.filter(item => item.id !== id))} nextCursor={nextPostCursor} onMore={morePosts}/> : <>
           {reminderEnabled && !reminderDismissed && Number(kstTime().slice(0, 2)) >= 21 && !board.checkins.some(c => c.date === today) && !board.sharedCheckins.some(c => c.userId === member.id && c.date === today) && <div className="reminder-banner"><Bell size={17}/><span>오늘의 기록을 남겨볼까요? 목표 프로필을 눌러 바로 입력할 수 있어요.</span><button type="button" onClick={() => setReminderDismissed(true)} aria-label="오늘 알림 닫기"><X size={16}/></button></div>}
           {!member.name.startsWith("방문자-") && <div className="goal-completion-summary" aria-label="내 목표 달성 현황">{completionSummary.map(({ period, total, done }) => <button type="button" onClick={() => setCompletionPeriod(period)} aria-haspopup="dialog" key={period} className={`goal-completion-item period-${period}`} title={`${labels[period]} · 내 개인 목표와 참여 중인 모임 목표`} aria-label={`${labels[period]} 목표 ${total ? `${total}개 중 ${done}개 달성` : "없음"}`}><span className="completion-ring"><svg viewBox="0 0 48 48" aria-hidden="true"><circle className="completion-ring-track" cx="24" cy="24" r="20"/><circle className="completion-ring-fill" cx="24" cy="24" r="20" pathLength="100" strokeDasharray="100" strokeDashoffset={total ? 100 - done / total * 100 : 100}/></svg><strong>{total ? `${done}/${total}` : "—"}</strong></span><span className="completion-period">{labels[period]}{total > 0 && done === total && <Check size={13} strokeWidth={2.5} aria-hidden="true"/>}</span></button>)}</div>}
           <nav className="view-tabs" aria-label="목표 종류"><button className={view === "shared" ? "active" : ""} aria-current={view === "shared" ? "page" : undefined} onClick={() => setView("shared")}>모임 목표 <span>{periodSharedGoals.length}</span></button><button className={view === "personal" ? "active" : ""} aria-current={view === "personal" ? "page" : undefined} onClick={() => setView("personal")}>개인 목표 <span>{filteredMyGoals.length}</span></button></nav>
@@ -540,8 +555,8 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
         return entries.length ? <section key={String(complete)} aria-label={complete ? "완료한 목표" : "아직 완료하지 않은 목표"}><h3>{complete ? "완료" : "미완료"}<span>{entries.length}</span></h3><ul>{entries.map(entry => <li key={entry.id} className={complete ? "complete" : ""}><span className="completion-check-box" aria-hidden="true">{complete && <Check size={14}/>}</span><div><strong>{entry.title}</strong><span>{entry.scope} · {formatValue(entry.amount)} / {formatValue(entry.target)} {entry.unit}</span></div></li>)}</ul></section> : null;
       })}</div> : <p className="completion-checklist-empty">이 주기에 등록된 내 목표가 없습니다.</p>}
     </DialogContent></Dialog>
-    {group && <GroupOwnerPanel open={ownerOpen} viewerId={member?.id ?? ""} onOpenChange={setOwnerOpen} group={group} members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} notice={board.notice?.body ?? ""} authHeaders={authHeaders} onChanged={async () => {await load(groupId);await loadActivities(groupId,true);}}/>}
-    <TrashPanel open={trashOpen} onOpenChange={setTrashOpen} authHeaders={authHeaders} onChanged={async () => { await load(groupId, true); await loadActivities(groupId, true); }}/>
+    {group && <GroupOwnerPanel open={ownerOpen} viewerId={member?.id ?? ""} onOpenChange={setOwnerOpen} group={group} members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} notice={board.notice?.body ?? ""} authHeaders={authHeaders} onChanged={async () => {await load(groupId, false, false);await loadActivities(groupId,true);}}/>}
+    <TrashPanel open={trashOpen} onOpenChange={setTrashOpen} authHeaders={authHeaders} onChanged={async () => { await load(groupId, true, false); await loadActivities(groupId, true); }}/>
     <Dialog open={dialog !== null} onOpenChange={open => { if (!open) { setDialog(null); setPendingRecord(null); setError(""); } }}><DialogContent className="form-dialog"><DialogHeader><DialogTitle>{dialog === "connect" ? "기존 기록 연결" : dialog === "name" ? "내 이름 설정" : dialog === "createGroup" ? "새 모임 만들기" : dialog === "pin" ? "PIN 변경" : dialog === "profile" ? "내 프로필" : dialog === "record" ? quickRecordMode ? "오늘 기록" : `${recordGoal?.personName ?? "나"}의 기록` : editingSharedId || editingPersonalId ? "목표 편집" : "목표 만들기"}</DialogTitle><DialogDescription>{dialog === "connect" ? "다른 기기에서 사용하던 모임 코드·닉네임·PIN을 입력하세요." : dialog === "name" ? "닉네임과 숫자 PIN을 등록하면 모임 목표의 기록을 입력할 수 있습니다. 최대 6명까지 참여할 수 있어요." : dialog === "createGroup" ? "모임을 만든 뒤 코드로 친구를 초대할 수 있습니다." : dialog === "pin" ? "현재 PIN을 확인한 뒤 새 PIN으로 변경합니다." : dialog === "profile" ? "내 프로필 사진은 친구들의 목표 카드에도 표시됩니다." : dialog === "record" ? quickRecordMode ? `${periodLabel(today, "daily")} · 목표별로 오늘 기록한 양을 입력하세요.` : `${recordGoal?.title ?? "목표"} · ${recordGoal?.progress == null ? `목표 ${formatValue(recordGoal?.target ?? 0)} ${recordGoal?.unit ?? ""}` : `이번 회차 ${formatValue(recordGoal.progress)} / ${formatValue(recordGoal.target)} ${recordGoal.unit}`}. 실제 수행 날짜와 양을 입력하세요.` : editingSharedId ? "목표 내용과 참여자별 목표량을 수정하세요." : `${currentGroupName}에 목표를 등록합니다.`}</DialogDescription></DialogHeader>
       {dialog === "connect" && <form onSubmit={e => { e.preventDefault(); void connectExisting(); }}><div className="demo-connect-card"><strong>부방장 계정으로 데모 체험</strong><div className="demo-credentials-row"><dl><div><dt>모임 코드</dt><dd>DEMOABCD</dd></div><div><dt>닉네임</dt><dd>지우</dd></div><div><dt>PIN</dt><dd>2026</dd></div></dl><button type="button" className="subtle-button" onClick={fillDemoCredentials} disabled={saving}>예시 값 채우기</button></div><p>공용 시연 계정 · 입력 내용은 다른 방문자에게도 보입니다.</p></div><label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드"/></label><label>닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)}/></label><label>개인 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} placeholder="숫자 4~12자리"/></label><button className="primary-button form-submit" disabled={saving}>기존 기록 연결</button></form>}
       {dialog === "name" && <form onSubmit={e => { e.preventDefault(); void setGuestName(); }}><label>닉네임<input autoFocus required maxLength={20} value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="친구에게 보일 이름"/></label><label>개인 PIN (숫자 4~12자리)<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)}/></label><button className="primary-button form-submit" disabled={saving}>이름 저장</button><button type="button" className="change-target" onClick={() => { setCode(group?.inviteCode ?? ""); setNickname(""); setPin(""); setDialog("connect"); }}>이미 목록에 있는 이름으로 참여하기</button></form>}
@@ -581,3 +596,4 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     </DialogContent></Dialog>
   </div>;
 }
+

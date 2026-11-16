@@ -1,5 +1,4 @@
 import { env } from "@/lib/runtime";
-import { refreshDemoActivityText, ensureDemoExtras } from "@/app/demo-group";
 import { getMemberSession, sameOrigin } from "@/app/member-auth";
 
 export const dynamic = "force-dynamic";
@@ -32,12 +31,10 @@ export async function GET(request: Request) {
   try {
     const user = await getMemberSession();
     if (!user) return json({ error: "로그인이 필요합니다." }, 401);
-    const groups = (await DB.prepare("SELECT g.id, g.name, g.invite_code AS inviteCode, g.owner_id AS ownerId, g.deputy_id AS deputyId FROM groups g WHERE g.id = ?").bind(user.groupId).all<Row>()).results;
     const groupId = new URL(request.url).searchParams.get("groupId") || user.groupId;
     if (groupId !== user.groupId) return json({ error: "이 모임에 참여하지 않았습니다." }, 403);
-    await DB.prepare("UPDATE members SET avatar = ? WHERE group_id = ? AND avatar = ?").bind("dog", groupId, "snoopy").run();
-    await refreshDemoActivityText(groupId);
-    await ensureDemoExtras(groupId);
+    // Demo initialization and legacy repairs run through ensureDemoGroup at
+    // sign-in. Reading the board must not repeat writes or PIN migration work.
     const requestedMonth = new URL(request.url).searchParams.get("month") || todayKst().slice(0, 7);
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)) return json({ error: "달력 월을 확인해 주세요." }, 400);
     const fullHistory = new URL(request.url).searchParams.get("history") === "all";
@@ -48,7 +45,9 @@ export async function GET(request: Request) {
     const firstDay = new Date(`${monthStart}T00:00:00Z`);
     firstDay.setUTCDate(firstDay.getUTCDate() - ((firstDay.getUTCDay() + 6) % 7));
     const calendarStart = firstDay.toISOString().slice(0, 10);
-    const [members, goals, checkins, sharedGoals, sharedParticipants, sharedCheckins, calendarShared, calendarPersonal] = await Promise.all([
+    const [groupRows, notice, members, goals, checkins, sharedGoals, sharedParticipants, sharedCheckins, calendarShared, calendarPersonal] = await Promise.all([
+      DB.prepare("SELECT g.id, g.name, g.invite_code AS inviteCode, g.owner_id AS ownerId, g.deputy_id AS deputyId FROM groups g WHERE g.id = ?").bind(groupId).all<Row>(),
+      DB.prepare("SELECT body, author_id AS authorId, updated_at AS updatedAt FROM group_notices WHERE group_id = ?").bind(groupId).first(),
       DB.prepare("SELECT user_id AS userId, name, avatar, stamp_shapes AS stampShapes FROM members WHERE group_id = ? AND kicked_at IS NULL ORDER BY joined_at").bind(groupId).all<Row>(),
       DB.prepare("SELECT id, user_id AS userId, title, icon, memo, period, COALESCE(target_value, target) AS target, unit, visibility, created_at AS createdAt FROM goals WHERE deleted_at IS NULL AND group_id = ? AND (visibility = 'group' OR user_id = ?) ORDER BY created_at DESC").bind(groupId, user.userId).all<Row>(),
       DB.prepare("SELECT c.goal_id AS goalId, c.date, c.amount, c.performed_at AS performedAt FROM checkins c JOIN goals g ON g.id = c.goal_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND (g.visibility = 'group' OR g.user_id = ?) AND c.date >= ?").bind(groupId, user.userId, historyStart).all<Row>(),
@@ -64,7 +63,8 @@ export async function GET(request: Request) {
     const visibleMembers = members.results.map<Record<string, unknown>>(member => {
       let stampShapes = null;
       try { stampShapes = member.stampShapes ? JSON.parse(String(member.stampShapes)) : null; } catch { /* Use default shapes for older preferences. */ }
-      member = { ...member, stampShapes };
+      // Preserve the old avatar alias without modifying stored profiles on GET.
+      member = { ...member, avatar: member.avatar === "snoopy" ? "dog" : member.avatar, stampShapes };
       if (String(member.name).startsWith("방문자-")) return member;
       const fallback = groupId === "2633d297-2490-45ef-85e5-a00602faea22"
         ? starterAvatars[String(member.name)]
@@ -73,12 +73,12 @@ export async function GET(request: Request) {
       return { ...member, avatar: member.avatar || fallback || null };
     });
     // Keep join order within each role; sort after assigning fallback avatars.
+    const groups = groupRows.results;
     const group = groups.find(group => group.id === groupId);
     const memberPriority = (userId: unknown) => userId === user.userId ? 0 : userId === group?.ownerId ? 1 : userId === group?.deputyId ? 2 : 3;
     visibleMembers.sort((a, b) => memberPriority(a.userId) - memberPriority(b.userId));
     const memberOrder = new Map(visibleMembers.map((member, index) => [member.userId, index]));
     sharedParticipants.results.sort((a, b) => (memberOrder.get(a.userId) ?? Infinity) - (memberOrder.get(b.userId) ?? Infinity));
-    const notice = await DB.prepare("SELECT body, author_id AS authorId, updated_at AS updatedAt FROM group_notices WHERE group_id = ?").bind(groupId).first();
     return json({ groups, notice, members: visibleMembers, goals: goals.results, checkins: checkins.results, sharedGoals: sharedGoals.results, sharedParticipants: sharedParticipants.results, sharedCheckins: sharedCheckins.results, calendarRecords: [...calendarShared.results, ...calendarPersonal.results], today: todayKst() });
   } catch (error) {
     console.error("Board load failed", error);
@@ -308,3 +308,4 @@ export async function POST(request: Request) {
     return json({ error: "저장하지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);
   }
 }
+
