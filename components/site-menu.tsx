@@ -11,6 +11,7 @@ export default function SiteMenu({ current, onNavigate, onManage, manageLabel = 
       <DropdownMenuItem asChild><a href="/calendar" onClick={e => { if (onNavigate && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0) { e.preventDefault(); onNavigate("calendar"); } }} aria-current={current === "calendar" ? "page" : undefined}><CalendarDays size={17}/>사람별 기록 달력</a></DropdownMenuItem>
       <DropdownMenuItem asChild><a href="/activity" onClick={e => { if (onNavigate && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0) { e.preventDefault(); onNavigate("activity"); } }} aria-current={current === "activity" ? "page" : undefined}><Images size={17}/>모임 활동</a></DropdownMenuItem>
       <DropdownMenuItem asChild><a href="/analysis" onClick={e => { if (onNavigate && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0) { e.preventDefault(); onNavigate("analysis"); } }} aria-current={current === "analysis" ? "page" : undefined}><ChartNoAxesCombined size={17}/>기록 분석</a></DropdownMenuItem>
+      <DropdownMenuItem asChild><a href="/watch-link"><ListChecks size={17}/>운동·걸음수 연결</a></DropdownMenuItem>
       {onManage && <DropdownMenuItem onSelect={onManage}><Crown size={17}/>{manageLabel}</DropdownMenuItem>}
     </DropdownMenuContent>
   </DropdownMenu>;

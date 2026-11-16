@@ -32,7 +32,7 @@ export async function POST(req: Request) {
       typeof date !== 'string' || date !== day(now) || date !== day(sampled))
     return json({ error: '한국 시간 기준 오늘의 걸음수와 조회 시각을 보내세요.' }, 400);
 
-  const goalId = 'steps-' + link.goalId;
+  const goalId = 'steps-watch-' + createHash('sha256').update(link.groupId + ':' + link.userId).digest('hex').slice(0, 32);
   const result = await db.batch([
     db.prepare(`INSERT INTO goals(id,group_id,user_id,title,period,target,target_value,unit,visibility,created_at)
       VALUES(?,?,?,'하루 7,000보','daily',7000,7000,'보','private',?) ON CONFLICT(id) DO NOTHING`)

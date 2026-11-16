@@ -1,43 +1,81 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+type Status = { mode:'preview'|'live'; reason?:string; name?:string; linked:boolean; goalId?:string; expires?:string; goals:{id:string;title:string}[] };
 export default function WatchLink() {
-  const [token,setToken]=useState(''); const [message,setMessage]=useState(''); const [busy,setBusy]=useState(false);
-  async function act(method:'POST'|'DELETE',test=false) {
-    setBusy(true);
-    try {
-      const r=await fetch('/api/watch-link',{method,headers:test?{Authorization:`Bearer ${token}`}:{}});
-      const data=await r.json();
-      if(!r.ok) throw new Error(data.error);
-      if(test) setMessage('수신 성공: 오늘의 비공개 운동 목표에 1회가 기록되었습니다. 다시 보내도 중복되지 않습니다.');
-      else {setToken(data.token||'');setMessage(method==='DELETE'?'연결을 해제했습니다.':'30일 동안 사용할 연결 키를 만들었습니다.');}
-    } catch(e) {setMessage(e instanceof Error?e.message:'연결에 실패했습니다.');} finally {setBusy(false);}
+  const [status,setStatus]=useState<Status|null>(null);
+  const [preview,setPreview]=useState(false);
+  const [token,setToken]=useState('');
+  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [goalId,setGoalId]=useState('');
+  async function refresh() {
+    const r=await fetch('/api/watch-link',{cache:'no-store'});
+    if(!r.ok) throw Error('연결 상태를 불러오지 못했습니다.');
+    const s:Status=await r.json(); setStatus(s); setGoalId(s.goalId||'');
   }
-  return <main style={{maxWidth:680,margin:'40px auto',padding:24,lineHeight:1.8}}>
-    <a href="/">← 그룹 플래너</a><h1 style={{fontSize:28,fontWeight:700}}>애플워치 운동·걸음수 연결</h1>
-    <p>운동을 끝내면 ‘오늘 운동 완료’를 하루 1회 기록하는 실험 기능입니다. 걸음수는 별도 단축어로 전송한 값만 기록하며, 웹사이트가 건강 앱을 직접 읽지는 않습니다.</p>
-    <p>본인 계정으로 로그인한 뒤 연결하세요. 비공개 개인 목표가 만들어집니다. 데모방에서는 방장 계정만 연결할 수 있습니다. 공용 시연 계정 지우는 연결할 수 없습니다.</p>
-    <p>기록은 로그인한 사람의 개인 목표 ‘워치 운동 완료 · 연결 시험’에 쌓입니다. 다른 모임원에게 보여주려면 목표 편집에서 공개 범위를 모임 공개로 변경하세요. 개인 연결 키는 공유하지 마세요.</p>
-    <button disabled={busy} onClick={()=>act('POST')}>연결 키 만들기 · 기존 키 교체</button>{' / '}
-    <button disabled={busy} onClick={()=>act('DELETE')}>연결 해제</button>
-    <p role="status">{message}</p>
-    {token&&<section><p>아래 키는 본인의 운동 완료와 걸음수 기록에만 쓰입니다. 공유하지 말고 아이폰 단축어에만 입력하세요. 새로고침하면 숨겨집니다.</p><textarea readOnly aria-label="운동 연결 키" value={token} style={{width:'100%'}}/><button disabled={busy} onClick={()=>act('POST',true)}>서버 수신 시험 · 오늘 1회 기록</button></section>}
-    <section style={{marginTop:28,padding:20,border:'1px solid #ddd',borderRadius:16}}>
-      <h2 style={{fontSize:21,fontWeight:700}}>하루 7,000보 연결</h2>
-      <p>기존 연결 키를 그대로 사용하세요. 첫 걸음수 전송 시 비공개 개인 목표 ‘하루 7,000보’가 만들어집니다. 같은 날 다시 보내면 최신 누적값으로 교체하며 더하지 않습니다. 목표를 삭제하면 전송이 중단됩니다.</p>
-      <p>아래 프롬프트를 아이폰 단축어 생성 화면에 붙여 넣으세요. 기존 운동 단축어와 별도로 만들고, 연결 키는 아이폰에서 직접 입력하세요.</p>
-      <textarea readOnly aria-label="걸음수 단축어 생성 프롬프트" value={"아이폰에서 수동 실행할 ‘그룹 플래너 걸음수 기록’ 단축어를 만들어줘. 기존 운동 완료 단축어는 변경하지 마.\n1. 맨 위 텍스트 동작에 ‘여기에_기존_연결키_입력’을 넣어줘. 실제 키는 내가 직접 입력할게.\n2. 실행 시작 시 현재 시각을 한 번 저장하고 sampledAt으로 사용할 ISO 8601 문자열(시간대 포함)을 만들어줘. 같은 시각의 한국 시간(Asia/Seoul) 날짜를 yyyy-MM-dd로 만들어 date에 저장해줘.\n3. 건강 앱에서 한국 시간 오늘 0시부터 저장한 현재 시각까지의 걸음수 샘플을 모두 찾아줘. 샘플 개수 제한은 해제하고, 현재 사용하는 Apple Watch 한 기기를 출처로 선택하게 해줘. 아이폰과 다른 워치의 샘플을 함께 더하지 마. 출처 선택이 지원되지 않으면 진행하지 말고 안내해줘.\n4. 찾은 샘플의 걸음수 값을 합산해서 정수 steps로 만들어줘. 샘플 개수를 세면 안 돼. 건강 데이터 접근이 거부되거나 샘플이 없으면 전송하지 말고 안내 후 종료해줘.\n5. URL https://group-planner-sigma.vercel.app/api/watch-link/steps 에 POST 요청을 보내줘. Authorization 헤더 값은 ‘Bearer ’ 뒤에 첫 텍스트 동작의 연결키 변수를 붙여줘.\n6. 요청 본문은 JSON이고 steps는 숫자 변수, date는 날짜 문자열 변수, sampledAt은 ISO 8601 시각 문자열 변수로 넣어줘. 변수 이름을 글자로 보내면 안 돼.\n7. 응답의 ok가 불리언 참(Yes)이면 응답 steps와 target을 사용해 ‘오늘 걸음수: [steps] / [target]보’ 알림을 보여줘. 실패하면 응답 error를 보여줘.\n자동화는 아직 만들지 말고 수동 실행으로 시험할 수 있게 해줘."} rows={12} style={{width:'100%',padding:12,border:'1px solid #ddd',borderRadius:8}} />
-      <p>현재 워치 한 기기의 기록을 합산하는 시험입니다. 여러 기기를 통합하는 건강 앱의 표시값과 다를 수 있습니다. 첫 실행에서는 건강 데이터 접근을 허용하고, 기록이 반영되는지 확인하세요. 아직 주기적으로 자동 갱신되지는 않습니다.</p>
-      <p>공유하려면 개인 목표의 제목을 눌러 공개 범위를 ‘모임 공개’로 변경하세요. 연결 키는 공유하지 마세요.</p>
+  useEffect(()=>{let active=true;
+    fetch('/api/watch-link',{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();return r.json();}).then((s:Status)=>{if(active){setStatus(s);setGoalId(s.goalId||'');}}).catch(()=>{if(active)setMessage('상태를 불러오지 못했습니다. 새로고침해 주세요.');});
+    return()=>{active=false;};
+  },[]);
+  const demo=preview||status?.mode==='preview';
+  async function act(method:'POST'|'DELETE'|'PATCH') {
+    if(demo||status?.mode!=='live')return;
+    setBusy(true);setMessage('');
+    try {
+      const r=await fetch('/api/watch-link',{method,headers:method==='PATCH'?{'Content-Type':'application/json'}:{},...(method==='PATCH'?{body:JSON.stringify({goalId})}:{})});
+      const data=await r.json();if(!r.ok)throw Error(data.error||'처리하지 못했습니다.');
+      if(method==='POST'){setToken(data.token);setMessage('새 연결 키를 발급했습니다. 단축어에 입력하세요. 기존 키는 더 이상 사용할 수 없습니다.');}
+      if(method==='DELETE'){setToken('');setMessage('연결을 해제했습니다. 저장된 목표와 기록은 유지됩니다.');}
+      if(method==='PATCH')setMessage('앞으로 전송할 운동 목표를 변경했습니다. 기존 기록은 이동하지 않습니다.');
+      await refresh();
+    }catch(e){setMessage(e instanceof Error?e.message:'처리하지 못했습니다.');}finally{setBusy(false);}
+  }
+  const card={background:'#fff',border:'1px solid #e2e8f0',borderRadius:20,padding:24,marginTop:18};
+  const button={padding:'10px 15px',border:'1px solid #cbd5e1',borderRadius:10,marginRight:8,marginTop:8};
+  return <main style={{maxWidth:760,margin:'32px auto',padding:'0 20px 48px',lineHeight:1.75,color:'#17243b'}}>
+    <a href="/">← 그룹 플래너</a>
+    <h1 style={{fontSize:30,fontWeight:750,marginTop:24}}>운동·걸음수 연결</h1>
+    <p>하나의 아이폰 단축어로 운동 완료와 오늘 걸음수를 기록합니다.</p>
+    <p style={{color:'#64748b'}}>단축어 통합본은 기기 검증 중입니다. 검증된 iCloud 설치 링크는 아직 제공되지 않습니다.</p>
+    {status?.mode==='live'&&<button style={button} onClick={()=>{setPreview(!preview);setMessage('');}}>{preview?'내 연결 설정으로 돌아가기':'데모 화면 미리보기'}</button>}
+    <section style={{...card,background:demo?'#fff8e7':'#f2f6ff'}} aria-label="연결 상태">
+      <strong>{!status?'연결 상태 확인 중…':demo?'화면 미리보기 · 실제 연결 안 함':status.linked?'유효한 연결 키 있음':'아직 연결 키가 없습니다'}</strong>
+      <p>{demo?'이 화면은 기능 소개용입니다. 건강 데이터를 읽거나 전송하지 않으며, 목표와 기록도 생성하지 않습니다.':status?.linked?'키가 있다는 뜻이며, 아이폰 자동화가 켜졌거나 건강 데이터가 수신됐다는 뜻은 아닙니다.':'본인 계정에서 연결 키를 만든 뒤 아이폰 단축어에 입력하세요.'}</p>
+      {!demo&&status?.expires&&<p>키 만료: {new Date(status.expires).toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul'})}</p>}
+      {!demo&&!status&&<p role="status">{message}</p>}
     </section>
-    <h2 style={{fontSize:21,fontWeight:700,marginTop:24}}>아이폰에서 설정</h2>
-    <ol style={{listStyle:'decimal',paddingLeft:24}}>
-      <li>단축어 앱 → 자동화 → 새 자동화 → Apple Watch 운동을 선택하세요.</li>
-      <li>운동 ‘종료’와 원하는 운동 종류를 선택하고 ‘즉시 실행’으로 설정하세요.</li>
-      <li>‘URL’ 동작에 <code>https://group-planner-sigma.vercel.app/api/watch-link</code>를 입력하세요.</li>
-      <li>‘URL 콘텐츠 가져오기’를 추가하고 방법을 POST로 설정하세요.</li>
-      <li>헤더에 키 <code>Authorization</code>, 값 <code>Bearer 연결키</code>를 입력하세요. Bearer 뒤 공백 하나와 위에서 발급한 키를 넣습니다. 요청 본문은 필요 없습니다.</li>
-      <li>단축어를 직접 실행해 시험한 뒤, 실제 워치 운동을 종료하고 개인 목표에서 기록을 확인하세요.</li>
-    </ol>
-    <p>이 시험은 종료 신호를 받는 방식입니다. 네트워크가 없으면 전송되지 않을 수 있으며 과거 운동을 복원하지 않습니다. 시험 버튼을 누른 날에는 실제 운동도 같은 하루 완료 기록으로 표시됩니다.</p>
+    <section style={card}>
+      <h2 style={{fontSize:20,fontWeight:700}}>1. 기록할 목표</h2>
+      <label htmlFor="workout-goal">운동 완료 · 하루 최대 1회</label>
+      <select id="workout-goal" disabled={demo||!status?.linked||busy} value={demo?'':goalId} onChange={e=>setGoalId(e.target.value)} style={{display:'block',width:'100%',padding:12,border:'1px solid #cbd5e1',borderRadius:10,marginTop:8}}>
+        <option value="">{demo?'본인의 운동 목표 선택 · 미리보기':'연결할 개인 목표를 선택하세요'}</option>
+        {!demo&&status?.goals.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}
+      </select>
+      <p>기존 ‘운동’ 목표가 본인의 ‘회’ 단위 개인 목표라면 선택할 수 있습니다. 공통 목표와 km·분 단위 목표는 현재 지원하지 않습니다. 처음 연결하면 기본 운동 목표를 만듭니다.</p>
+      <button style={button} disabled={demo||busy||!status?.linked||!goalId||goalId===status.goalId} onClick={()=>void act('PATCH')}>운동 목표 연결 저장</button>
+      <hr style={{margin:'20px 0',borderColor:'#e2e8f0'}}/>
+      <strong>걸음수 · 하루 7,000보</strong>
+      <p>첫 실제 전송 때 비공개 개인 목표가 생성됩니다. 오늘 누적값으로 갱신하며 같은 값을 다시 더하지 않습니다. 예를 들어 3,000보 다음에 4,500보를 보내면 4,500보로 표시됩니다. 이 숫자는 설명용 예시입니다.</p>
+    </section>
+    <section style={card}>
+      <h2 style={{fontSize:20,fontWeight:700}}>2. 내 아이폰 연결</h2>
+      {demo?<p>공용 데모에서는 연결 키를 발급하지 않습니다. 실제 연결은 개인 계정 또는 데모방 방장 계정에서 가능합니다.</p>:<p>운동과 걸음수에 같은 키를 사용합니다. 기존 키가 있으면 다시 만들 필요가 없습니다.</p>}
+      <button style={button} disabled={demo||busy||status?.mode!=='live'} onClick={()=>void act('POST')}>{status?.linked&&!demo?'새 연결 키 발급 · 기존 키 교체':'연결 키 만들기'}</button>
+      <button style={button} disabled={demo||busy||!status?.linked} onClick={()=>void act('DELETE')}>연결 해제</button>
+      {!demo&&token&&<label style={{display:'block',marginTop:16}}>개인 연결 키 · 공유하지 마세요<textarea readOnly value={token} style={{display:'block',width:'100%',padding:12,wordBreak:'break-all'}}/></label>}
+      <p role="status">{message}</p>
+      <p>공유용 단축어에는 개인 키와 작성자의 워치를 고정하지 않습니다. 설치자는 자신의 키와 기록 출처를 설정해야 합니다.</p>
+      <button style={button} disabled>통합 단축어 설치 링크 · 준비 중</button>
+    </section>
+    <section style={card}>
+      <h2 style={{fontSize:20,fontWeight:700}}>3. 언제 기록되나요?</h2>
+      <ul style={{listStyle:'disc',paddingLeft:20}}>
+        <li><strong>직접 실행:</strong> 오늘 걸음수를 전송합니다. 실행했다는 이유로 운동 완료를 기록하지 않습니다.</li>
+        <li><strong>운동 종료 자동화:</strong> 아이폰에서 별도로 설정한 뒤, 통합 단축어에 workout 입력을 전달하면 운동 완료와 걸음수를 순서대로 전송하도록 구성합니다.</li>
+        <li><strong>정해진 시간 자동화:</strong> 아이폰에서 시간 자동화를 별도로 설정하고 입력 없이 실행하면 걸음수만 갱신할 수 있습니다.</li>
+      </ul>
+      <p>사이트 접속이나 단축어 설치만으로 자동화가 켜지지는 않습니다. 현재 통합본은 맥 서명과 실제 아이폰 시험이 필요합니다. 실시간 연속 동기화는 지원하지 않습니다.</p>
+      <p>걸음수는 선택한 한 기기의 기록을 사용합니다. 건강 앱의 여러 기기 통합값과 다를 수 있으며, 건강 데이터 권한이나 네트워크 문제로 전송되지 않을 수 있습니다.</p>
+    </section>
   </main>;
 }
