@@ -34,6 +34,8 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     if (fakeKind === 'incomplete') return Response.json({ status: 'incomplete', output: [] });
     const f = JSON.parse(request.input), writing = calculations.ruleReport(f);
     if (fakeKind === 'wrong-evidence') writing.cards[0].evidenceIds = ['secret-goal'];
+    if (fakeKind === 'repeated-title') writing.cards[1].title = writing.cards[0].title;
+    if (fakeKind === 'too-short') writing.cards[0].comment = '기록을 더 남겨 주세요.';
     return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(writing) }] }] });
   },
 });
@@ -80,6 +82,38 @@ assert.equal(facts.total, 0, 'A week cannot judge an unfinished monthly goal');
 facts = buildReportFacts({ members: [person], goals: [{ ...goal, visibility: 'private' }], records }, 'weekly', '2026-11-09', '2026-11-16');
 assert.equal(facts.recordCount, 0); assert.equal(facts.total, 0);
 console.log('PASS: KST eligibility, leap year, year/week boundaries, unfinished cycles, private goal exclusion');
+
+const { validateReportWriting } = await api('lib/report-ai.ts');
+const voiceBase = buildReportFacts({ members: [person], goals: [goal], records }, 'weekly', '2026-11-09', '2026-11-16');
+for (const traits of [
+  { records: 0, activeDays: 0, streak: 0, done: 0, total: 0, rate: null },
+  { records: 2, activeDays: 1, streak: 1, done: 1, total: 7, rate: 14 },
+  { records: 5, done: 1, total: 7, rate: 14 },
+  { sundayPercent: 80, done: 4, total: 7, rate: 57 },
+  { latePercent: 80, done: 4, total: 7, rate: 57 },
+  { done: 7, total: 7, rate: 100 },
+  { records: 7, previousComparable: true, previousRecords: 20, done: 4, total: 7, rate: 57 },
+  { records: 20, previousComparable: true, previousRecords: 7, done: 4, total: 7, rate: 57 },
+  { streak: 6, done: 4, total: 7, rate: 57 },
+  { streak: 2, done: 4, total: 7, rate: 57 },
+]) {
+  const sample = plain(voiceBase);
+  sample.people = Array.from({ length: 6 }, (_, i) => {
+    const p = { ...plain(voiceBase.people[0]), ...traits, id: `m${i}`, name: `멤버${i}` };
+    p.facts = p.facts.map(f => ({ ...f, id: f.id.replace('m0-', `m${i}-`) }));
+    if (!p.facts.some(f => f.id.endsWith('-previous'))) p.facts.push({ id: `${p.id}-previous`, label: `이전 ${p.previousRecords}건, 이번 ${p.records}건` });
+    return p;
+  });
+  const writing = calculations.ruleReport(sample);
+  validateReportWriting(writing, sample);
+  assert.equal(new Set(writing.cards.map(c => c.title)).size, 6, 'Identical member patterns still need distinct titles');
+  assert.equal(new Set(writing.cards.map(c => c.comment)).size, 6, 'Identical member patterns still need distinct commentary');
+  assert.ok(writing.cards.every(c => c.comment.includes('\n\n') && c.comment.length >= 120 && c.comment.length <= 600));
+  assert.deepEqual(plain(calculations.ruleReport(sample)), plain(writing), 'Refreshing identical data must not randomly change commentary');
+  const repeated = plain(writing); repeated.cards[1].title = repeated.cards[0].title + '!';
+  assert.throws(() => validateReportWriting(repeated, sample), /repeats/);
+}
+console.log('PASS: six-member title/body variety across ten patterns, detailed paragraphs, evidence validation, stable results');
 
 function insert(table, row) { sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row)); }
 insert('groups', { id: 'report-test', name: '리포트 테스트', invite_code: 'TESTREPO', owner_id: 'alice', created_at: '2026-01-01T00:00:00Z' });
@@ -143,7 +177,7 @@ sql.prepare("UPDATE goals SET title = 'NEW-PRIVATE-TITLE' WHERE id = 'secret'").
 report = await run(); assert.equal(report.cached, true); assert.equal(calls, 1, 'Private edits must not change a public report cache');
 sql.prepare("UPDATE checkins SET amount=2 WHERE goal_id='public' AND date='2026-11-10'").run();
 report = await run(); assert.equal(report.cached, false); assert.equal(calls, 2, 'Public edits invalidate cached results');
-for (const kind of ['failure', 'incomplete', 'wrong-evidence']) {
+for (const kind of ['failure', 'incomplete', 'wrong-evidence', 'repeated-title', 'too-short']) {
   fakeKind = kind; sql.exec('DELETE FROM group_report_cache'); report = await run(); assert.equal(report.mode, 'rules'); assert.ok(report.notice);
 }
 console.log('PASS: auth, group scope, private/deleted/kicked exclusion, per-member decimal goals, cache reuse/invalidation, API failure/refusal validation');

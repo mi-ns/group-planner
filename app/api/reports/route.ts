@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     if (facts.people.length > 6) return json({ error: "모임 인원을 확인해 주세요." }, 400);
     const fallback = (notice: string) => json({ facts, writing: ruleReport(facts), mode: "rules", generatedAt: new Date().toISOString(), cached: false, notice } satisfies GroupReport);
     const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) return fallback("AI 해설이 아직 연결되지 않아, 실제 기록에 맞춘 기본 매운맛 리포트로 보여드립니다.");
+    if (!apiKey) return fallback("AI 해설이 아직 연결되지 않아, 실제 기록에 맞춘 기본 리포트로 보여드립니다.");
     if (facts.recordCount < 3) return fallback("분석할 기록이 아직 적어 기본 리포트로 정리했습니다. 기록이 쌓이면 AI 해설을 만들 수 있습니다.");
     // Preview visitors can read real demo records without spending the owner's API budget.
     if (member.name.startsWith("방문자-")) return fallback("체험 모드에서는 기록 기반 리포트를 제공합니다.");

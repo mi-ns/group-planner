@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Copy, Flame, LoaderCircle, Sparkles } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, Copy, ArrowRight, LoaderCircle, Sparkles } from "lucide-react";
 import ProfileAvatar from "@/components/profile-avatar";
 import { readApiResponse } from "@/lib/api-response";
 import { moveReportPeriod, reportLabels, reportWindow, type GroupReport, type ReportRange } from "@/lib/group-report";
@@ -37,7 +37,7 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
   async function copy() {
     if (!report || window.partial) return;
     const { facts, writing } = report;
-    const lines = [`그룹 플래너 · ${reportLabels[range]} 매운맛 리포트`, label, report.mode === "ai" ? "AI 해설" : "기록 기반 해설", ...(report.notice ? [report.notice] : []), "", writing.headline, writing.summary];
+    const lines = [`그룹 플래너 · ${reportLabels[range]} 리포트`, label, report.mode === "ai" ? "AI 해설" : "기록 기반 해설", ...(report.notice ? [report.notice] : []), "", writing.headline, writing.summary];
     for (const card of writing.cards) {
       const person = facts.people.find(p => p.id === card.memberId)!;
       lines.push("", `${person.name} · ${card.title}`, card.comment, ...card.evidenceIds.map(id => person.facts.find(f => f.id === id)!.label));
@@ -45,9 +45,9 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
     lines.push("", writing.pattern.title, writing.pattern.comment, ...writing.pattern.evidenceIds.map(id => facts.facts.find(f => f.id === id)!.label), "", writing.next.title, writing.next.body);
     try { await navigator.clipboard.writeText(lines.join("\n")); setCopied(true); } catch { setError("복사하지 못했습니다. 리포트 내용을 선택해 복사해 주세요."); }
   }
-  return <section className={styles.panel} aria-label="모임 매운맛 리포트">
+  return <section className={styles.panel} aria-label="모임 리포트">
     <header className={styles.header}>
-      <div className={styles.kicker}><Flame size={15}/> GROUP PLANNER REPORT <span>매운맛</span></div>
+      <div className={styles.kicker}><BarChart3 size={15}/> GROUP PLANNER REPORT</div>
       <h2>우리 모임,<br/>기록으로 들켰다.</h2>
       <p>목표는 자유. 결산은 솔직하게.<br/>잘한 일도, 미뤄둔 기록도 같이 펼쳐봅니다.</p>
       <div className={styles.tabs} role="group" aria-label="리포트 기간">{(["weekly", "monthly", "yearly"] as const).map(value => <button type="button" key={value} aria-pressed={range === value} onClick={() => change(value, moveReportPeriod(value, today, -1))}>{reportLabels[value]}</button>)}</div>
@@ -78,7 +78,7 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
       })}</div>
       {!report.facts.people.length && <p className={styles.notice}>이 기간에 참여한 현재 모임원이 없습니다. 다른 기간을 선택해 주세요.</p>}
       <article className={styles.pattern}><span>눈에 띈 패턴</span><h3>{report.writing.pattern.title}</h3><p>{report.writing.pattern.comment}</p><div className={styles.factList}>{report.writing.pattern.evidenceIds.map(id => <small key={id}>{report.facts.facts.find(f => f.id === id)!.label}</small>)}</div></article>
-      <article className={styles.next}><Flame size={23}/><div><span>다음 기간 처방</span><h3>{report.writing.next.title}</h3><p>{report.writing.next.body}</p></div></article>
+      <article className={styles.next}><ArrowRight size={23}/><div><span>다음 기간 처방</span><h3>{report.writing.next.title}</h3><p>{report.writing.next.body}</p></div></article>
       <p className={styles.footnote}>현재 모임원의 공개 목표와 활동 날짜 기준입니다. 현재 등록된 목표·목표량으로 계산하며, 선택 기간에 온전히 포함되어 끝난 회차만 달성률에 반영합니다. 기록이 없다는 사실이 실제 활동을 하지 않았다는 뜻은 아닙니다.<br/>{new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "medium", timeStyle: "short" }).format(new Date(report.generatedAt))} 작성</p>
     </div>}
   </section>;
