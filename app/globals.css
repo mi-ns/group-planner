@@ -433,6 +433,7 @@ body{background:#f5f5f7;color:#1d1d1f;-webkit-font-smoothing:antialiased}
 
 /* Person-level analytics shares the goal dashboard's spacing and surfaces. */
 .analysis-panel{display:grid;gap:20px;min-width:0}
+.analysis-report-launcher{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:17px 19px;background:#fff8f2;border:1px solid #f0ddce;border-radius:16px}.analysis-report-launcher>div{display:grid;gap:5px}.analysis-report-launcher strong{display:flex;align-items:center;gap:7px;font-size:14px;color:#663f29}.analysis-report-launcher strong svg{color:#d45130}.analysis-report-launcher span{font-size:11px;color:#987a66}.analysis-report-launcher button{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .analysis-controls{display:grid;gap:16px}.analysis-controls .social-author-tabs{margin:0}
 .analysis-range{display:flex;align-items:center;gap:4px;padding:4px;background:#e9e9ed;border-radius:12px;width:fit-content}
 .analysis-range button{border:0;background:transparent;color:#6e6e73;border-radius:9px;padding:8px 16px;font-size:14px;min-height:36px;display:grid;place-items:center}
@@ -496,3 +497,4 @@ body{background:#f5f5f7;color:#1d1d1f;-webkit-font-smoothing:antialiased}
 @media(max-width:900px){.login-page{gap:28px;grid-template-columns:minmax(0,1fr) minmax(330px,1fr);padding:32px 24px}.login-page .login-card{padding:28px 24px}.login-intro h2{font-size:30px}}
 @media(max-width:700px){.login-header{height:64px;padding:0 22px}.login-page{min-height:calc(100svh - 64px);grid-template-columns:1fr;gap:20px;padding:24px 18px 32px;max-width:470px}.login-intro{display:grid;grid-template-columns:1.35fr 1fr;align-items:center;gap:8px}.login-intro h2{font-size:22px;letter-spacing:-.7px;line-height:1.4}.login-illustration{margin:0;width:100%;max-height:155px}.login-page .login-card{padding:25px 22px;border-radius:22px}.login-card h1{font-size:24px}}
 @media(max-width:360px){.login-intro h2{font-size:20px}.login-demo-fill{padding:0 9px;font-size:12px}.login-page .login-card{padding:23px 18px}.login-card .demo-credentials-row dl{gap:16px}}
+

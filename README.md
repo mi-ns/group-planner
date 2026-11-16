@@ -88,8 +88,21 @@ SQLite 파일 대신 JSON도 지원합니다. 형식은 `{ "tables": { "groups":
 
 ## 구성과 운영
 
+### 주간·월간·연간 매운맛 리포트
+
+분석 탭의 **우리 모임 매운맛 리포트 → 리포트 열기**에서 기간을 선택하고 생성합니다. 화면을 열거나 기간을 바꿔도 AI를 호출하지 않으며, 생성 버튼을 누를 때만 `/api/reports`를 요청합니다. 주간은 지난주, 월간·연간은 현재 기간이 기본값이고 이전 기간도 볼 수 있습니다.
+
+Vercel 프로젝트의 서버 환경변수에 `OPENAI_API_KEY`를 설정하고 재배포하면 OpenAI Responses API 해설이 활성화됩니다. 기본 모델은 `gpt-5.4-mini`이고 `OPENAI_REPORT_MODEL`로 변경할 수 있습니다(Responses API, Structured Outputs, low reasoning 지원 모델). 키를 채팅·소스·`NEXT_PUBLIC_` 변수에 넣지 마세요. 설정이 없거나 호출에 실패하면 **기록 기반 해설**로 명시한 기본 리포트를 제공합니다. 이 기본 리포트는 AI 결과로 표시하지 않습니다.
+
+생성 시 현재 모임원의 공개 목표·선택 활동 날짜를 서버에서 집계합니다. 비공개 목표, PIN, 사진, 원문 게시글은 AI 입력에 포함하지 않습니다. `store: false`로 요청하며 응답 형식·멤버·근거 ID를 검증합니다. 기간 안에 온전히 포함되어 종료된 목표 회차만 달성률에 넣으므로 기존 분석 탭의 진행 회차 포함 달성률과 다를 수 있습니다. 삭제된 목표와 탈퇴한 멤버는 제외하며, 과거 목표량 변경 이력은 없으므로 현재 목표량 기준입니다. 연간 리포트도 기록을 입력한 시점이 아닌 기록에 선택한 활동 날짜를 사용합니다.
+
+AI 결과는 같은 기록·기간·모델이면 재사용합니다. 캐시는 공개 데이터가 바뀌면 무효화됩니다. DB에서 모임당 하루 8회, 사이트 전체 하루 100회로 신규 AI 요청을 제한하며 실패한 요청도 횟수에 포함합니다. 동시에 같은 리포트를 생성하는 요청은 중복 과금을 막습니다. 체험 방문자와 기록 3건 미만인 기간에는 기본 리포트를 제공합니다. 새 테이블은 `0019_group_reports.sql`로 기존 기록을 수정하지 않고 추가됩니다.
+
+검증: `node --experimental-vm-modules scripts/test-reports.mjs` 및 기존 `scripts/test-loading-regression.mjs`.
+
 일반 Next.js App Router + Turso(SQLite/libSQL) + Private Vercel Blob을 사용합니다. 기존 Cloudflare 런타임 전용 의존성은 제거했습니다. SQL 마이그레이션은 `drizzle/`, 데이터베이스·사진 저장 연결은 `lib/runtime.ts`에 있습니다. 프로필 업로드 이미지는 크기 제한이 있는 데이터 URL로 DB에 저장되고, 활동 사진은 비공개 Blob에 저장됩니다.
 
 Vercel·Turso·Blob의 사용량 한도와 요금은 각 계정에서 확인하세요. 원본 동물 이미지 파일은 기존 프로젝트의 `public/` 자산을 그대로 포함했습니다.
 
 공식 문서: [Vercel Next.js](https://vercel.com/docs/frameworks/full-stack/nextjs), [Vercel Blob](https://vercel.com/docs/vercel-blob), [Turso](https://docs.turso.tech/).
+

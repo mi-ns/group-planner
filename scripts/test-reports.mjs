@@ -1,0 +1,145 @@
+// In-memory fixtures and mocked OpenAI only. Never calls a live API or database.
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { SourceTextModule, SyntheticModule, createContext } from 'node:vm';
+import ts from 'typescript';
+
+const root = resolve(import.meta.dirname, '..');
+const sql = new DatabaseSync(':memory:');
+for (const file of readdirSync(resolve(root, 'drizzle')).filter(f => f.endsWith('.sql')).sort()) sql.exec(readFileSync(resolve(root, 'drizzle', file), 'utf8'));
+function prepare(query, args = []) {
+  return { bind: (...values) => prepare(query, values),
+    async first() { return sql.prepare(query).get(...args) ?? null; },
+    async all() { return { results: sql.prepare(query).all(...args) }; },
+    async run() { return { meta: { changes: Number(sql.prepare(query).run(...args).changes) } }; },
+  };
+}
+const DB = { prepare, async batch(items) { sql.exec('BEGIN'); try { const rows = []; for (const item of items) rows.push(await item.run()); sql.exec('COMMIT'); return rows; } catch (e) { sql.exec('ROLLBACK'); throw e; } } };
+let session = { groupId: 'report-test', userId: 'alice', name: '민서' };
+const environment = {};
+const now = Date.parse('2026-11-16T12:00:00Z');
+class FixedDate extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
+let calls = 0, fakeKind = 'success', lastInput, release;
+const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Response, Headers, AbortSignal, process: { env: environment },
+  fetch: async (_url, init) => {
+    calls++;
+    const request = JSON.parse(init.body); lastInput = request;
+    assert.equal(request.store, false); assert.equal(request.text.format.strict, true);
+    if (fakeKind === 'hold') await new Promise(resolve => { release = resolve; });
+    if (fakeKind === 'failure') return Response.json({ error: 'mock failure' }, { status: 429 });
+    if (fakeKind === 'incomplete') return Response.json({ status: 'incomplete', output: [] });
+    const f = JSON.parse(request.input), writing = calculations.ruleReport(f);
+    if (fakeKind === 'wrong-evidence') writing.cards[0].evidenceIds = ['secret-goal'];
+    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(writing) }] }] });
+  },
+});
+const modules = new Map();
+function synthetic(name, exports) {
+  const mod = new SyntheticModule(Object.keys(exports), function () { for (const [key, value] of Object.entries(exports)) this.setExport(key, value); }, { context, identifier: name });
+  modules.set(name, mod); return mod;
+}
+synthetic('@/lib/runtime', { env: { DB } });
+modules.set(resolve(root, 'lib/runtime.ts'), modules.get('@/lib/runtime'));
+synthetic('@/app/member-auth', { getMemberSession: async () => session, sameOrigin: async request => request.headers.get('origin') === 'https://planner.test' });
+async function load(name) {
+  if (modules.has(name)) return modules.get(name);
+  const mod = new SourceTextModule(ts.transpileModule(readFileSync(name, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText, { context, identifier: name });
+  modules.set(name, mod);
+  await mod.link(async (specifier, parent) => {
+    if (modules.has(specifier)) return modules.get(specifier);
+    if (!specifier.startsWith('@/') && !specifier.startsWith('.')) return synthetic(specifier, await import(specifier));
+    let file = specifier.startsWith('@/') ? resolve(root, specifier.slice(2)) : resolve(dirname(parent.identifier), specifier);
+    if (!file.endsWith('.ts')) file += '.ts';
+    return load(file);
+  });
+  return mod;
+}
+async function api(path) { const mod = await load(resolve(root, path)); await mod.evaluate(); return mod.namespace; }
+const calculations = await api('lib/group-report.ts');
+const { reportWindow, moveReportPeriod, validReportDate, buildReportFacts } = calculations;
+const plain = object => JSON.parse(JSON.stringify(object));
+assert.deepEqual(plain(reportWindow('weekly', '2027-01-01', '2027-01-05')), { start: '2026-12-28', end: '2027-01-03', through: '2027-01-03', partial: false });
+assert.equal(reportWindow('monthly', '2024-02-12', '2024-03-01').end, '2024-02-29');
+assert.equal(reportWindow('yearly', '2026-11-16', '2026-11-16').through, '2026-11-16');
+assert.equal(moveReportPeriod('yearly', '2026-11-16', -1), '2025-01-01');
+assert.equal(moveReportPeriod('monthly', '2026-01-31', -1), '2025-12-01');
+assert.equal(validReportDate('2026-02-29'), false); assert.equal(validReportDate('2024-02-29'), true); assert.equal(validReportDate('9999-01-01'), false);
+const person = { userId: 'alice', name: '민서', avatar: null, joinedAt: '2026-01-01T00:00:00Z' };
+const goal = { id: 'g', scope: 'personal', userId: 'alice', title: '독서', period: 'daily', target: 1, unit: '회', visibility: 'group', createdAt: '2026-11-08T16:00:00Z' };
+const records = Array.from({ length: 7 }, (_, i) => ({ scope: 'personal', goalId: 'g', userId: 'alice', date: `2026-11-${String(9 + i).padStart(2, '0')}`, amount: 1 }));
+let facts = buildReportFacts({ members: [person], goals: [goal], records }, 'weekly', '2026-11-09', '2026-11-16');
+assert.equal(facts.done, 7); assert.equal(facts.total, 7); assert.equal(facts.people[0].streak, 7);
+facts = buildReportFacts({ members: [person], goals: [goal], records }, 'weekly', '2026-11-09', '2026-11-11');
+assert.equal(facts.total, 2, 'Today is an unfinished day, not a missed goal'); assert.equal(facts.recordCount, 3);
+facts = buildReportFacts({ members: [person], goals: [{ ...goal, period: 'monthly' }], records }, 'weekly', '2026-11-09', '2026-11-16');
+assert.equal(facts.total, 0, 'A week cannot judge an unfinished monthly goal');
+facts = buildReportFacts({ members: [person], goals: [{ ...goal, visibility: 'private' }], records }, 'weekly', '2026-11-09', '2026-11-16');
+assert.equal(facts.recordCount, 0); assert.equal(facts.total, 0);
+console.log('PASS: KST eligibility, leap year, year/week boundaries, unfinished cycles, private goal exclusion');
+
+function insert(table, row) { sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row)); }
+insert('groups', { id: 'report-test', name: '리포트 테스트', invite_code: 'TESTREPO', owner_id: 'alice', created_at: '2026-01-01T00:00:00Z' });
+for (const user of ['alice', 'bob', 'kicked']) insert('members', { group_id: 'report-test', user_id: user, name: user === 'alice' ? '민서' : user === 'bob' ? '지우' : '이전멤버', joined_at: '2026-01-01T00:00:00Z', kicked_at: user === 'kicked' ? '2026-11-01' : null });
+for (const [id, user, visibility, deleted] of [['public', 'alice', 'group', null], ['secret', 'alice', 'private', null], ['other-private', 'bob', 'private', null], ['deleted', 'alice', 'group', '2026-11-15'], ['kicked-goal', 'kicked', 'group', null]]) {
+  insert('goals', { id, group_id: 'report-test', user_id: user, title: id === 'secret' ? 'PRIVATE-SECRET-TITLE' : id, period: 'daily', target: 1, target_value: 1, unit: '회', visibility, deleted_at: deleted, created_at: '2026-01-01T00:00:00Z' });
+  for (let day = '2026-10-01'; day <= '2026-11-15'; day = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)) insert('checkins', { goal_id: id, date: day, amount: 1, created_at: day });
+}
+insert('shared_goals', { id: 'shared', group_id: 'report-test', creator_id: 'alice', title: '공동 운동', period: 'weekly', target: 5, unit: '회', created_at: '2026-01-01T00:00:00Z' });
+for (const [user, target] of [['alice', 1.2], ['bob', 5]]) {
+  insert('shared_participants', { goal_id: 'shared', user_id: user, target, target_value: target, joined_at: '2026-01-01T00:00:00Z' });
+  insert('shared_checkins', { goal_id: 'shared', user_id: user, date: '2026-11-10', amount: 1.2, created_at: '2026-11-10' });
+}
+const route = await api('app/api/reports/route.ts');
+const sourceApi = await api('lib/report-source.ts');
+await sourceApi.loadReportSource('report-test', 'weekly', '2026-11-09', '2026-11-16');
+const req = (body = {}, origin = 'https://planner.test') => new Request('https://planner.test/api/reports', { method: 'POST', headers: { Origin: origin }, body: JSON.stringify({ groupId: 'report-test', range: 'weekly', anchor: '2026-11-09', ...body }) });
+const run = async body => { const r = await route.POST(req(body)); assert.equal(r.status, 200); return r.json(); };
+session = null; assert.equal((await route.POST(req())).status, 401);
+session = { groupId: 'report-test', userId: 'alice', name: '민서' };
+assert.equal((await route.POST(req({}, 'https://elsewhere.test'))).status, 403);
+assert.equal((await route.POST(req({ groupId: 'another-group' }))).status, 403);
+assert.equal((await route.POST(req({ anchor: '2026-11-17' }))).status, 400);
+assert.equal((await route.POST(req({ anchor: '2026-02-30' }))).status, 400);
+assert.equal((await route.POST(req({ range: 'all' }))).status, 400);
+assert.equal((await route.POST(new Request('https://planner.test/api/reports', { method: 'POST', headers: { Origin: 'https://planner.test' }, body: 'null' }))).status, 400);
+let report = await run();
+assert.equal(report.mode, 'rules'); assert.equal(calls, 0); assert.equal(report.facts.recordCount, 9); assert.equal(report.facts.people.length, 2);
+assert.equal(report.facts.people[0].done, 8, 'Participant decimal target uses their own amount');
+assert.equal(report.facts.people[1].done, 0);
+assert.ok(!JSON.stringify(report).includes('PRIVATE-SECRET-TITLE'));
+const snapshot = () => JSON.stringify(['goals', 'checkins', 'shared_goals', 'shared_checkins', 'members'].map(table => sql.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()));
+const original = snapshot();
+environment.OPENAI_API_KEY = 'test-only-not-a-real-key';
+report = await run(); assert.equal(report.mode, 'ai'); assert.equal(calls, 1); assert.equal(report.cached, false);
+assert.ok(!lastInput.input.includes('PRIVATE-SECRET-TITLE')); assert.ok(!lastInput.input.includes('avatar')); assert.ok(!lastInput.input.includes('alice'));
+report = await run(); assert.equal(report.mode, 'ai'); assert.equal(report.cached, true); assert.equal(calls, 1);
+assert.equal(snapshot(), original, 'Reports never change existing records');
+sql.prepare("UPDATE goals SET title = 'NEW-PRIVATE-TITLE' WHERE id = 'secret'").run();
+report = await run(); assert.equal(report.cached, true); assert.equal(calls, 1, 'Private edits must not change a public report cache');
+sql.prepare("UPDATE checkins SET amount=2 WHERE goal_id='public' AND date='2026-11-10'").run();
+report = await run(); assert.equal(report.cached, false); assert.equal(calls, 2, 'Public edits invalidate cached results');
+for (const kind of ['failure', 'incomplete', 'wrong-evidence']) {
+  fakeKind = kind; sql.exec('DELETE FROM group_report_cache'); report = await run(); assert.equal(report.mode, 'rules'); assert.ok(report.notice);
+}
+console.log('PASS: auth, group scope, private/deleted/kicked exclusion, per-member decimal goals, cache reuse/invalidation, API failure/refusal validation');
+
+fakeKind = 'hold'; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts');
+const pending = run();
+while (!release) await new Promise(resolve => setTimeout(resolve, 1));
+const beforeConcurrent = calls;
+const second = await run(); assert.equal(second.mode, 'rules'); assert.equal(calls, beforeConcurrent);
+release(); assert.equal((await pending).mode, 'ai'); release = undefined;
+fakeKind = 'success'; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts');
+const anchors = ['2026-11-09', '2026-11-02', '2026-10-26', '2026-10-19', '2026-10-12', '2026-10-05'];
+for (const anchor of anchors) assert.equal((await run({ anchor })).mode, 'ai');
+assert.equal((await run({ range: 'monthly', anchor: '2026-10-01' })).mode, 'ai');
+assert.equal((await run({ range: 'yearly', anchor: '2026-01-01' })).mode, 'ai');
+const beforeLimit = calls;
+report = await run({ range: 'monthly', anchor: '2026-11-01' }); assert.equal(report.mode, 'rules'); assert.equal(calls, beforeLimit);
+report = await run(); assert.equal(report.cached, true, 'Cached reports remain available after the quota');
+session.name = '방문자-123'; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts');
+report = await run(); assert.equal(report.mode, 'rules'); assert.equal(calls, beforeLimit);
+console.log('PASS: concurrent request deduplication, persisted daily quota, cached access after quota, visitor budget isolation');
+console.log('All report tests passed (no live API calls).');

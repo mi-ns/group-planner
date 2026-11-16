@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { BarChart3, CalendarCheck, Flame, Trophy, RotateCw, ChevronLeft, ChevronRight } from "lucide-react";
+import dynamic from "next/dynamic";
+import { BarChart3, CalendarCheck, Flame, Trophy, RotateCw, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import ProfileAvatar from "@/components/profile-avatar";
 import { readApiResponse } from "@/lib/api-response";
 import { addDays, analyzeGoal, analysisWindow, shiftMonth, type AnalysisRange, type AnalysisGoal, type AnalysisRecord } from "@/lib/goal-analysis";
@@ -8,7 +9,9 @@ type Person = {userId: string; name: string; avatar: string | null};
 type Data = {members: Person[]; goals: (AnalysisGoal & {userId: string})[]; sharedGoals: AnalysisGoal[]; sharedParticipants: {goalId: string; userId: string; target: number | null; joinedAt: string}[]; calendarRecords: AnalysisRecord[]; today: string};
 const labels = {daily: "일일", weekly: "주간", monthly: "월간", meeting: "일회성"};
 const number = (value: number) => Number(value.toFixed(3)).toLocaleString("ko-KR", {maximumFractionDigits: 3});
+const GroupReportPanel = dynamic(() => import("@/components/group-report-panel"), { loading: () => <p role="status">리포트 화면을 준비하고 있습니다…</p> });
 export default function AnalysisPanel({groupId, viewerId, authHeaders}: {groupId: string; viewerId: string; authHeaders: () => Record<string, string>}) {
+  const [reportOpen, setReportOpen] = useState(false);
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(true), [retry, setRetry] = useState(0);
   const [chosen, setChosen] = useState(viewerId), [range, setRange] = useState<AnalysisRange>("weekly");
   const [anchor, setAnchor] = useState("");
@@ -54,6 +57,8 @@ export default function AnalysisPanel({groupId, viewerId, authHeaders}: {groupId
   const maxCount = Math.max(1, ...chartDays.map(day => day.count));
   const chartDescription = range === "all" ? "월별 기록한 목표 수" : "날짜별 기록한 목표 수";
   return <section className="analysis-panel" aria-label="목표 기록 분석">
+    <div className="analysis-report-launcher"><div><strong><Flame size={16}/> 우리 모임 매운맛 리포트</strong><span>주간 · 월간 · 연간, 기록을 펼치면 드러나는 이야기</span></div><button type="button" className="subtle-button" aria-expanded={reportOpen} onClick={() => setReportOpen(value => !value)}><Sparkles size={15}/>{reportOpen ? "접기" : "리포트 열기"}</button></div>
+    {reportOpen && <GroupReportPanel key={groupId} groupId={groupId} today={data.today} authHeaders={authHeaders}/>}
     <div className="analysis-controls"><div className="social-author-tabs calendar-member-tabs" role="group" aria-label="분석할 사람">{members.map(person => <button key={person.userId} className={personId === person.userId ? "selected" : ""} aria-pressed={personId === person.userId} onClick={() => setChosen(person.userId)}><ProfileAvatar name={person.name} avatar={person.avatar} className="social-author-avatar"/><span>{person.name}{person.userId === viewerId ? " (나)" : ""}</span></button>)}</div><div className="analysis-range" role="group" aria-label="분석 기간">{(["weekly", "monthly", "all"] as const).map(value => <button key={value} aria-pressed={range === value} className={range === value ? "selected" : ""} onClick={() => { setRange(value); setAnchor(""); }}>{value === "all" ? "전체 기록" : value === "weekly" ? "주간 기록" : "월간 기록"}</button>)}<button aria-label="분석 새로고침" disabled={busy} onClick={() => setRetry(value => value + 1)}><RotateCw size={16}/></button></div></div>
     <div className="analysis-period-navigation">{range !== "all" && <button aria-label={range === "weekly" ? "이전 주" : "이전 달"} onClick={() => movePeriod(-1)}><ChevronLeft size={19}/></button>}<strong>{rangeLabel}</strong>{range !== "all" && <button aria-label={range === "weekly" ? "다음 주" : "다음 달"} disabled={periodWindow.end >= data.today} onClick={() => movePeriod(1)}><ChevronRight size={19}/></button>}{range !== "all" && periodWindow.end < data.today && <button className="analysis-back-today" onClick={() => setAnchor("")}>{range === "weekly" ? "이번 주" : "이번 달"}</button>}</div>
     {error && <p className="dialog-error" role="alert">{error}</p>}
@@ -72,3 +77,4 @@ export default function AnalysisPanel({groupId, viewerId, authHeaders}: {groupId
     </>}
   </section>;
 }
+
