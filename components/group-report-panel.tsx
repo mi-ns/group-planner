@@ -15,13 +15,14 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
   const sequence = useRef(0);
   useEffect(() => () => { sequence.current++; request.current?.abort(); }, [groupId]);
   const window = reportWindow(range, anchor, today);
+  const nextAnchor = moveReportPeriod(range, anchor, 1);
   const date = (value: string) => `${Number(value.slice(5, 7))}.${Number(value.slice(8, 10))}`;
   const label = range === "yearly" ? `${window.start.slice(0, 4)}년` : range === "monthly" ? `${window.start.slice(0, 4)}년 ${Number(window.start.slice(5, 7))}월` : `${window.start.slice(0, 4)}년 ${date(window.start)} – ${date(window.end)}`;
   function change(nextRange: ReportRange, nextAnchor: string) {
     sequence.current++; request.current?.abort(); setBusy(false); setError(""); setReport(null); setCopied(false); setRange(nextRange); setAnchor(nextAnchor);
   }
   async function generate() {
-    if (busy) return;
+    if (busy || window.partial) return;
     const current = ++sequence.current;
     request.current?.abort(); const controller = new AbortController(); request.current = controller;
     setBusy(true); setError(""); setCopied(false);
@@ -34,7 +35,7 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
     finally { if (current === sequence.current) setBusy(false); }
   }
   async function copy() {
-    if (!report) return;
+    if (!report || window.partial) return;
     const { facts, writing } = report;
     const lines = [`그룹 플래너 · ${reportLabels[range]} 매운맛 리포트`, label, report.mode === "ai" ? "AI 해설" : "기록 기반 해설", ...(report.notice ? [report.notice] : []), "", writing.headline, writing.summary];
     for (const card of writing.cards) {
@@ -49,20 +50,20 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
       <div className={styles.kicker}><Flame size={15}/> GROUP PLANNER REPORT <span>매운맛</span></div>
       <h2>우리 모임,<br/>기록으로 들켰다.</h2>
       <p>목표는 자유. 결산은 솔직하게.<br/>잘한 일도, 미뤄둔 기록도 같이 펼쳐봅니다.</p>
-      <div className={styles.tabs} role="group" aria-label="리포트 기간">{(["weekly", "monthly", "yearly"] as const).map(value => <button type="button" key={value} aria-pressed={range === value} onClick={() => change(value, value === "weekly" ? moveReportPeriod(value, today, -1) : today)}>{reportLabels[value]}</button>)}</div>
+      <div className={styles.tabs} role="group" aria-label="리포트 기간">{(["weekly", "monthly", "yearly"] as const).map(value => <button type="button" key={value} aria-pressed={range === value} onClick={() => change(value, moveReportPeriod(value, today, -1))}>{reportLabels[value]}</button>)}</div>
     </header>
     <div className={styles.controls}>
       <div className={styles.navigation}>
         <button type="button" aria-label={`이전 ${reportLabels[range]} 리포트`} disabled={window.start <= "2000-01-01"} onClick={() => change(range, moveReportPeriod(range, anchor, -1))}><ChevronLeft size={20}/></button>
-        <div><strong>{label}</strong><small>{window.partial ? `${date(window.through)}까지 · 진행 중인 기간` : "종료된 기간"}</small></div>
-        <button type="button" aria-label={`다음 ${reportLabels[range]} 리포트`} disabled={window.end >= today} onClick={() => change(range, moveReportPeriod(range, anchor, 1))}><ChevronRight size={20}/></button>
+        <div><strong>{label}</strong><small>{window.partial ? "기간 종료 후 확인할 수 있습니다" : "종료된 기간 · 한국 시간 기준"}</small></div>
+        <button type="button" aria-label={`다음 ${reportLabels[range]} 리포트`} disabled={reportWindow(range, nextAnchor, today).partial} onClick={() => change(range, nextAnchor)}><ChevronRight size={20}/></button>
       </div>
-      <button type="button" className={styles.generate} disabled={busy} onClick={() => void generate()}>{busy ? <LoaderCircle size={17} className={styles.spin}/> : <Sparkles size={17}/>} {busy ? "기록을 읽고 결산하는 중…" : report ? "최신 기록으로 다시 보기" : `${reportLabels[range]} 리포트 만들기`}</button>
+      <button type="button" className={styles.generate} disabled={busy || window.partial} onClick={() => void generate()}>{busy ? <LoaderCircle size={17} className={styles.spin}/> : <Sparkles size={17}/>} {busy ? "기록을 읽고 결산하는 중…" : window.partial ? "기간 종료 후 생성 가능" : report ? "최신 기록으로 다시 보기" : `${reportLabels[range]} 리포트 만들기`}</button>
     </div>
     {busy && <p className={styles.status} role="status">기록을 모아 멤버별 해설을 준비하고 있습니다. 잠시만 기다려 주세요.</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
-    {!report && !busy && <div className={styles.intro}><span>이번 결산의 구성</span><strong>모임 한 줄 평 · 멤버별 팩폭 · 다음 기간 처방</strong><p>버튼을 누르면 선택한 기간의 공개 목표와 기록으로 작성합니다.</p></div>}
-    {report && <div className={styles.result}>
+    {(!report || window.partial) && !busy && <div className={styles.intro}><span>이번 결산의 구성</span><strong>모임 한 줄 평 · 멤버별 팩폭 · 다음 기간 처방</strong><p>완전히 끝난 기간만 선택해 작성할 수 있습니다. 주간은 다음 월요일, 월간은 다음 달 1일, 연간은 다음 해 1일 0시부터 열립니다. 버튼을 누르면 선택한 기간의 공개 목표와 기록으로 작성합니다.</p></div>}
+    {report && !window.partial && <div className={styles.result}>
       <div className={styles.resultMeta}><span>{report.mode === "ai" ? "AI 해설" : "기록 기반 해설"}{report.cached ? " · 저장된 리포트" : ""}</span><button type="button" onClick={() => void copy()}><Copy size={14}/>{copied ? "복사 완료" : "텍스트 복사"}</button></div>
       {report.notice && <p className={styles.notice} role="status">{report.notice}</p>}
       <article className={styles.verdict}><span>모임 한 줄 평</span><h3>{report.writing.headline}</h3><p>{report.writing.summary}</p><div className={styles.numbers}><div><b>{report.facts.recordCount}</b><span>목표 기록</span></div><div><b>{report.facts.activeMembers}<em>/{report.facts.people.length}</em></b><span>기록한 멤버</span></div><div><b>{report.facts.rate === null ? "—" : `${report.facts.rate}%`}</b><span>종료 회차 달성률</span></div></div></article>

@@ -9,7 +9,9 @@ import ts from 'typescript';
 const root = resolve(import.meta.dirname, '..');
 const sql = new DatabaseSync(':memory:');
 for (const file of readdirSync(resolve(root, 'drizzle')).filter(f => f.endsWith('.sql')).sort()) sql.exec(readFileSync(resolve(root, 'drizzle', file), 'utf8'));
+let queries = 0;
 function prepare(query, args = []) {
+  queries++;
   return { bind: (...values) => prepare(query, values),
     async first() { return sql.prepare(query).get(...args) ?? null; },
     async all() { return { results: sql.prepare(query).all(...args) }; },
@@ -19,7 +21,7 @@ function prepare(query, args = []) {
 const DB = { prepare, async batch(items) { sql.exec('BEGIN'); try { const rows = []; for (const item of items) rows.push(await item.run()); sql.exec('COMMIT'); return rows; } catch (e) { sql.exec('ROLLBACK'); throw e; } } };
 let session = { groupId: 'report-test', userId: 'alice', name: '민서' };
 const environment = {};
-const now = Date.parse('2026-11-16T12:00:00Z');
+let now = Date.parse('2026-11-16T12:00:00Z');
 class FixedDate extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
 let calls = 0, fakeKind = 'success', lastInput, release;
 const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Response, Headers, AbortSignal, process: { env: environment },
@@ -84,7 +86,7 @@ insert('groups', { id: 'report-test', name: '리포트 테스트', invite_code: 
 for (const user of ['alice', 'bob', 'kicked']) insert('members', { group_id: 'report-test', user_id: user, name: user === 'alice' ? '민서' : user === 'bob' ? '지우' : '이전멤버', joined_at: '2026-01-01T00:00:00Z', kicked_at: user === 'kicked' ? '2026-11-01' : null });
 for (const [id, user, visibility, deleted] of [['public', 'alice', 'group', null], ['secret', 'alice', 'private', null], ['other-private', 'bob', 'private', null], ['deleted', 'alice', 'group', '2026-11-15'], ['kicked-goal', 'kicked', 'group', null]]) {
   insert('goals', { id, group_id: 'report-test', user_id: user, title: id === 'secret' ? 'PRIVATE-SECRET-TITLE' : id, period: 'daily', target: 1, target_value: 1, unit: '회', visibility, deleted_at: deleted, created_at: '2026-01-01T00:00:00Z' });
-  for (let day = '2026-10-01'; day <= '2026-11-15'; day = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)) insert('checkins', { goal_id: id, date: day, amount: 1, created_at: day });
+  for (let day = '2026-09-01'; day <= '2026-11-15'; day = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10)) insert('checkins', { goal_id: id, date: day, amount: 1, created_at: day });
 }
 insert('shared_goals', { id: 'shared', group_id: 'report-test', creator_id: 'alice', title: '공동 운동', period: 'weekly', target: 5, unit: '회', created_at: '2026-01-01T00:00:00Z' });
 for (const [user, target] of [['alice', 1.2], ['bob', 5]]) {
@@ -104,6 +106,27 @@ assert.equal((await route.POST(req({ anchor: '2026-11-17' }))).status, 400);
 assert.equal((await route.POST(req({ anchor: '2026-02-30' }))).status, 400);
 assert.equal((await route.POST(req({ range: 'all' }))).status, 400);
 assert.equal((await route.POST(new Request('https://planner.test/api/reports', { method: 'POST', headers: { Origin: 'https://planner.test' }, body: 'null' }))).status, 400);
+for (const [range, anchor] of [['weekly', '2026-11-16'], ['monthly', '2026-11-01'], ['yearly', '2026-01-01']]) {
+  const beforeQueries = queries;
+  const rejected = await route.POST(req({ range, anchor }));
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).error, /완전히 끝난 뒤/);
+  assert.equal(queries, beforeQueries, 'Open periods must not read records or return cached reports');
+  assert.equal(calls, 0, 'Open periods must not call OpenAI');
+}
+const normalNow = now;
+for (const [range, anchor, lastDay] of [['weekly', '2026-11-09', '2026-11-15'], ['monthly', '2026-10-01', '2026-10-31'], ['yearly', '2026-01-01', '2026-12-31'], ['monthly', '2024-02-01', '2024-02-29']]) {
+  now = Date.parse(`${lastDay}T14:59:59.999Z`);
+  const beforeQueries = queries;
+  assert.equal((await route.POST(req({ range, anchor }))).status, 400, `${range} must stay closed through its final KST day`);
+  assert.equal(queries, beforeQueries);
+  now++;
+  const opened = await run({ range, anchor });
+  assert.equal(opened.facts.window.partial, false, `${range} opens at the next KST midnight`);
+  assert.equal(opened.facts.window.through, lastDay);
+}
+now = normalNow;
+console.log('PASS: completed periods only, no early record/cache/API access, exact KST week/month/year/leap-day rollover');
 let report = await run();
 assert.equal(report.mode, 'rules'); assert.equal(calls, 0); assert.equal(report.facts.recordCount, 9); assert.equal(report.facts.people.length, 2);
 assert.equal(report.facts.people[0].done, 8, 'Participant decimal target uses their own amount');
@@ -135,9 +158,9 @@ fakeKind = 'success'; sql.exec('DELETE FROM group_report_cache; DELETE FROM grou
 const anchors = ['2026-11-09', '2026-11-02', '2026-10-26', '2026-10-19', '2026-10-12', '2026-10-05'];
 for (const anchor of anchors) assert.equal((await run({ anchor })).mode, 'ai');
 assert.equal((await run({ range: 'monthly', anchor: '2026-10-01' })).mode, 'ai');
-assert.equal((await run({ range: 'yearly', anchor: '2026-01-01' })).mode, 'ai');
+assert.equal((await run({ range: 'monthly', anchor: '2026-09-01' })).mode, 'ai');
 const beforeLimit = calls;
-report = await run({ range: 'monthly', anchor: '2026-11-01' }); assert.equal(report.mode, 'rules'); assert.equal(calls, beforeLimit);
+report = await run({ anchor: '2026-09-28' }); assert.equal(report.mode, 'rules'); assert.equal(calls, beforeLimit);
 report = await run(); assert.equal(report.cached, true, 'Cached reports remain available after the quota');
 session.name = '방문자-123'; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts');
 report = await run(); assert.equal(report.mode, 'rules'); assert.equal(calls, beforeLimit);

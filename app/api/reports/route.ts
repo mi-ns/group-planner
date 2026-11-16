@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getMemberSession, sameOrigin } from "@/app/member-auth";
 import { env } from "@/lib/runtime";
-import { buildReportFacts, ruleReport, validReportDate, type GroupReport, type ReportRange } from "@/lib/group-report";
+import { buildReportFacts, reportWindow, ruleReport, validReportDate, type GroupReport, type ReportRange } from "@/lib/group-report";
 import { generateReportWriting, reportModelInput, REPORT_MODEL, REPORT_VERSION, validateReportWriting } from "@/lib/report-ai";
 import { loadReportSource } from "@/lib/report-source";
 
@@ -22,6 +22,8 @@ export async function POST(request: Request) {
     const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     if (!["weekly", "monthly", "yearly"].includes(String(body.range)) || !validReportDate(body.anchor) || body.anchor > today) return json({ error: "리포트 기간을 확인해 주세요." }, 400);
     const range = body.range as ReportRange;
+    // Check before loading records or cached writing, including requests from older clients.
+    if (reportWindow(range, body.anchor, today).partial) return json({ error: "리포트는 한국 시간 기준으로 해당 주·월·연이 완전히 끝난 뒤 생성하고 확인할 수 있습니다." }, 400);
     const source = await loadReportSource(member.groupId, range, body.anchor, today);
     const facts = buildReportFacts(source, range, body.anchor, today);
     if (facts.people.length > 6) return json({ error: "모임 인원을 확인해 주세요." }, 400);
