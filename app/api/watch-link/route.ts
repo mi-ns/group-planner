@@ -28,8 +28,9 @@ export async function POST(req: Request) {
   if (!await sameOrigin(req)) return json({error:'잘못된 출처입니다.'},403);
   const m = await getMemberSession();
   if (!m) return json({error:'먼저 본인 계정으로 로그인하세요.'},401);
-  const group = await db.prepare('SELECT invite_code FROM groups WHERE id=?').bind(m.groupId).first<{invite_code:string}>();
-  if (group?.invite_code==='DEMOABCD') return json({error:'공용 시연 계정 대신 본인 모임 계정으로 로그인하세요.'},403);
+  const group = await db.prepare('SELECT invite_code, owner_id FROM groups WHERE id=?').bind(m.groupId).first<{invite_code:string;owner_id:string}>();
+  if (!group) return json({error:'모임을 찾을 수 없습니다.'},403);
+  if (group.invite_code==='DEMOABCD' && group.owner_id!==m.userId) return json({error:'데모방에서는 방장 계정만 워치를 연결할 수 있습니다. 민서 계정으로 로그인하세요.'},403);
   const id = `watch-${hash(m.groupId+':'+m.userId).slice(0,32)}`;
   const now = new Date().toISOString();
   const token = randomBytes(32).toString('hex');

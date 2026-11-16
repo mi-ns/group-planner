@@ -15,7 +15,8 @@ export default function WatchLink() {
   return <main style={{maxWidth:680,margin:'40px auto',padding:24,lineHeight:1.8}}>
     <a href="/">← 그룹 플래너</a><h1 style={{fontSize:28,fontWeight:700}}>애플워치 운동 연결 시험</h1>
     <p>운동을 끝내면 ‘오늘 운동 완료’를 하루 1회 기록하는 실험 기능입니다. 거리·심박수·건강 앱 기록은 읽지 않습니다.</p>
-    <p>본인 계정으로 로그인한 뒤 연결하세요. 비공개 개인 목표가 만들어집니다. 공용 데모 계정은 연결할 수 없습니다.</p>
+    <p>본인 계정으로 로그인한 뒤 연결하세요. 비공개 개인 목표가 만들어집니다. 데모방에서는 방장 계정만 연결할 수 있습니다. 공용 시연 계정 지우는 연결할 수 없습니다.</p>
+    <p>기록은 로그인한 사람의 개인 목표 ‘워치 운동 완료 · 연결 시험’에 쌓입니다. 다른 모임원에게 보여주려면 목표 편집에서 공개 범위를 모임 공개로 변경하세요. 개인 연결 키는 공유하지 마세요.</p>
     <button disabled={busy} onClick={()=>act('POST')}>연결 키 만들기 · 기존 키 교체</button>{' / '}
     <button disabled={busy} onClick={()=>act('DELETE')}>연결 해제</button>
     <p role="status">{message}</p>
