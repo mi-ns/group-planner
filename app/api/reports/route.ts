@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { getMemberSession, sameOrigin } from "@/app/member-auth";
 import { env } from "@/lib/runtime";
 import { buildReportFacts, reportWindow, ruleReport, validReportDate, type GroupReport, type ReportRange } from "@/lib/group-report";
-import { generateReportWriting, reportModelInput, REPORT_MODEL, REPORT_VERSION, validateReportWriting } from "@/lib/report-ai";
+import { generateReportWriting, reportFailureNotice, reportModelInput, REPORT_MODEL, REPORT_VERSION, validateReportWriting } from "@/lib/report-ai";
 import { loadReportSource } from "@/lib/report-source";
 
 export const dynamic = "force-dynamic";
@@ -58,9 +58,9 @@ export async function POST(request: Request) {
           DB.prepare("UPDATE group_report_attempts SET status = 'ready' WHERE id = ?").bind(id),
         ]);
         return json({ facts, writing, mode: "ai", generatedAt, cached: false } satisfies GroupReport);
-      } catch {
+      } catch (error) {
         await DB.prepare("UPDATE group_report_attempts SET status = 'failed' WHERE id = ?").bind(id).run();
-        return fallback("AI 해설을 잠시 불러오지 못했습니다. 실제 기록으로 만든 기본 리포트를 먼저 보여드립니다.");
+        return fallback(reportFailureNotice(error));
       }
     } catch {
       // A missing cache migration must not trigger an unlimited paid API path.

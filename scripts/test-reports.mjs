@@ -31,6 +31,11 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     assert.equal(request.store, false); assert.equal(request.text.format.strict, true);
     if (fakeKind === 'hold') await new Promise(resolve => { release = resolve; });
     if (fakeKind === 'failure') return Response.json({ error: 'mock failure' }, { status: 429 });
+    if (fakeKind === 'auth') return Response.json({ error: { code: 'invalid_api_key', message: 'SECRET-PROVIDER-DETAIL' } }, { status: 401 });
+    if (fakeKind === 'credit') return Response.json({ error: { code: 'insufficient_quota', message: 'SECRET-PROVIDER-DETAIL' } }, { status: 429 });
+    if (fakeKind === 'permission') return Response.json({ error: { code: 'permission_denied', message: 'SECRET-PROVIDER-DETAIL' } }, { status: 403 });
+    if (fakeKind === 'model') return Response.json({ error: { code: 'model_not_found', message: 'SECRET-PROVIDER-DETAIL' } }, { status: 404 });
+    if (fakeKind === 'timeout') throw Object.assign(new Error('SECRET-PROVIDER-DETAIL'), { name: 'TimeoutError' });
     if (fakeKind === 'incomplete') return Response.json({ status: 'incomplete', output: [] });
     const f = JSON.parse(request.input), writing = calculations.ruleReport(f);
     if (fakeKind === 'wrong-evidence') writing.cards[0].evidenceIds = ['secret-goal'];
@@ -177,8 +182,9 @@ sql.prepare("UPDATE goals SET title = 'NEW-PRIVATE-TITLE' WHERE id = 'secret'").
 report = await run(); assert.equal(report.cached, true); assert.equal(calls, 1, 'Private edits must not change a public report cache');
 sql.prepare("UPDATE checkins SET amount=2 WHERE goal_id='public' AND date='2026-11-10'").run();
 report = await run(); assert.equal(report.cached, false); assert.equal(calls, 2, 'Public edits invalidate cached results');
-for (const kind of ['failure', 'incomplete', 'wrong-evidence', 'repeated-title', 'too-short']) {
-  fakeKind = kind; sql.exec('DELETE FROM group_report_cache'); report = await run(); assert.equal(report.mode, 'rules'); assert.ok(report.notice);
+for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-evidence', /검증/], ['repeated-title', /검증/], ['too-short', /검증/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
+  fakeKind = kind; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts'); report = await run(); assert.equal(report.mode, 'rules'); assert.match(report.notice, expected);
+  assert.ok(!JSON.stringify(report).includes('SECRET-PROVIDER-DETAIL'));
 }
 console.log('PASS: auth, group scope, private/deleted/kicked exclusion, per-member decimal goals, cache reuse/invalidation, API failure/refusal validation');
 

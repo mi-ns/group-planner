@@ -3,6 +3,27 @@ import type { ReportFacts, ReportWriting } from "./group-report";
 
 export const REPORT_VERSION = "report-v2-detailed";
 export const REPORT_MODEL = () => process.env.OPENAI_REPORT_MODEL || "gpt-5.4-mini";
+type ReportFailure = "auth" | "permission" | "credit" | "rate" | "model" | "request" | "timeout" | "incomplete" | "format";
+class ReportGenerationError extends Error {
+  constructor(readonly kind: ReportFailure) { super(`Report generation: ${kind}`); }
+}
+export function reportFailureNotice(error: unknown): string {
+  const messages: Record<ReportFailure, string> = {
+    auth: "AI 연결 키 인증에 실패했습니다. 운영자가 API 키 설정을 확인해야 합니다.",
+    permission: "AI 호출 권한이 없어 해설을 만들지 못했습니다. 운영자가 API 프로젝트와 키 권한을 확인해야 합니다.",
+    credit: "AI 서비스의 사용 가능 크레딧 또는 결제 한도 때문에 해설을 만들지 못했습니다. 운영자가 API 프로젝트의 결제 설정을 확인해야 합니다.",
+    rate: "AI 서비스의 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.",
+    model: "설정된 AI 모델을 사용할 수 없습니다. 운영자가 모델 이름과 사용 권한을 확인해야 합니다.",
+    request: "AI 연결 설정을 확인해야 해 해설을 만들지 못했습니다.",
+    timeout: "AI 해설 생성이 지연되어 응답 대기 시간을 넘겼습니다. 잠시 후 다시 시도해 주세요.",
+    incomplete: "AI 해설이 끝까지 생성되지 않았습니다. 잠시 후 다시 시도해 주세요.",
+    format: "생성된 AI 해설이 리포트 형식 또는 기록 근거 검증을 통과하지 못했습니다.",
+  };
+  // Never include provider response bodies, prompts, key values, or raw error messages.
+  const timeout = error && typeof error === "object" && "name" in error && (error.name === "TimeoutError" || error.name === "AbortError");
+  const reason = error instanceof ReportGenerationError ? messages[error.kind] : timeout ? messages.timeout : "AI 해설을 잠시 불러오지 못했습니다.";
+  return `${reason} 실제 기록으로 만든 기본 리포트를 먼저 보여드립니다.`;
+}
 const short = z.string().trim().min(1).max(100);
 const paragraph = z.string().trim().min(1).max(600);
 const evidence = z.array(z.string()).min(1).max(4);
@@ -69,9 +90,15 @@ export async function generateReportWriting(facts: ReportFacts, apiKey: string):
       text: { format: { type: "json_schema", name: "group_report", strict: true, schema: reportJsonSchema } },
     }),
   });
-  if (!response.ok) throw new Error(`Report API status ${response.status}`);
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null) as { error?: { code?: string } } | null;
+    const credit = detail?.error?.code === "insufficient_quota" || detail?.error?.code === "credit_balance_exhausted" || detail?.error?.code === "billing_hard_limit_reached";
+    const kind: ReportFailure | undefined = response.status === 401 ? "auth" : response.status === 403 ? "permission" : response.status === 404 ? "model" : credit ? "credit" : response.status === 429 ? "rate" : response.status === 400 ? "request" : undefined;
+    throw kind ? new ReportGenerationError(kind) : new Error("Report service unavailable");
+  }
   const body = await response.json() as { status?: string; output?: { type: string; content?: { type: string; text?: string }[] }[] };
-  if (body.status !== "completed") throw new Error("Report response incomplete");
+  if (body.status !== "completed") throw new ReportGenerationError("incomplete");
   const text = (body.output ?? []).filter(item => item.type === "message").flatMap(item => item.content ?? []).filter(item => item.type === "output_text").map(item => item.text ?? "").join("");
-  return validateReportWriting(JSON.parse(text), facts);
+  try { return validateReportWriting(JSON.parse(text), facts); }
+  catch { throw new ReportGenerationError("format"); }
 }
