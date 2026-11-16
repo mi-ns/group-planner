@@ -37,16 +37,24 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     if (fakeKind === 'model') return Response.json({ error: { code: 'model_not_found', message: 'SECRET-PROVIDER-DETAIL' } }, { status: 404 });
     if (fakeKind === 'timeout') throw Object.assign(new Error('SECRET-PROVIDER-DETAIL'), { name: 'TimeoutError' });
     if (fakeKind === 'incomplete') return Response.json({ status: 'incomplete', output: [] });
-    const f = JSON.parse(request.input), writing = calculations.ruleReport(f);
+    const f = JSON.parse(request.input);
+    const writing = {
+      headline: '출석부 다음에는 완료 목록을 펼치세요',
+      cards: f.people.map((p, i) => ({ memberId: p.id, title: ['출석의 지분', '목표의 견적', '기록의 무게', '결산의 차이', '완료의 조건', '계획의 뒷면'][i],
+        comment: `${['꾸준함을', '목표 설정을', '기록의 흐름을', '남긴 증거를', '완료 기준을', '계획의 크기를'][i]} 살펴볼 차례입니다. 기록한 내용만으로 정해 둔 목표량까지 저절로 채워지지는 않으니 출석과 완료를 구분해 봐야 합니다. 목표를 더 늘리기 전에 지금의 분량을 점검하고, 다음 결산에는 실제 기록에 맞는 계획을 가져와 보세요.` })),
+      patternTitle: '등장한 사람과 끝낸 목표', next: { title: '목표에 현실 반영하기', body: f.nextSuggestion },
+    };
     const schema = request.text.format.schema.properties;
     assert.equal(schema.cards.minItems, f.people.length); assert.equal(schema.cards.maxItems, f.people.length);
     schema.cards.items.anyOf.forEach((card, i) => {
       assert.deepEqual(card.properties.memberId.enum, [f.people[i].id]);
-      assert.equal(card.properties.comment.minLength, 120); assert.equal(card.properties.comment.maxLength, 600);
-      assert.deepEqual(card.properties.evidenceIds.items.enum, f.people[i].facts.map(fact => fact.id));
+      assert.equal(card.properties.comment.minLength, 120); assert.equal(card.properties.comment.maxLength, 220);
+      assert.equal(card.properties.comment.pattern, '^[^0-9０-９]*$');
+      assert.ok(!('evidenceIds' in card.properties), 'The model cannot assign or rewrite evidence');
     });
-    assert.deepEqual(schema.pattern.properties.evidenceIds.items.enum, f.facts.map(fact => fact.id));
-    if (fakeKind === 'wrong-evidence') writing.cards[0].evidenceIds = ['secret-goal'];
+    assert.ok(!('summary' in schema) && !('pattern' in schema), 'Calculated summaries cannot be replaced by AI');
+    if (fakeKind === 'wrong-member') writing.cards[0].memberId = 'secret-member';
+    if (fakeKind === 'invented-number') writing.cards[0].comment += ' 99번 실패했습니다.';
     if (fakeKind === 'repeated-title') writing.cards[1].title = writing.cards[0].title;
     if (fakeKind === 'too-short') writing.cards[0].comment = '기록을 더 남겨 주세요.';
     return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(writing) }] }] });
@@ -184,13 +192,16 @@ const original = snapshot();
 environment.OPENAI_API_KEY = 'test-only-not-a-real-key';
 report = await run(); assert.equal(report.mode, 'ai'); assert.equal(calls, 1); assert.equal(report.cached, false);
 assert.ok(!lastInput.input.includes('PRIVATE-SECRET-TITLE')); assert.ok(!lastInput.input.includes('avatar')); assert.ok(!lastInput.input.includes('alice'));
+for (const p of JSON.parse(lastInput.input).people) assert.equal(report.writing.cards.find(c => c.memberId === p.id).comment.split('\n\n')[0], p.verifiedParagraph, 'The factual paragraph must remain exact');
+assert.equal(report.writing.summary, calculations.ruleReport(report.facts).summary);
+assert.equal(report.writing.pattern.comment, calculations.ruleReport(report.facts).pattern.comment);
 report = await run(); assert.equal(report.mode, 'ai'); assert.equal(report.cached, true); assert.equal(calls, 1);
 assert.equal(snapshot(), original, 'Reports never change existing records');
 sql.prepare("UPDATE goals SET title = 'NEW-PRIVATE-TITLE' WHERE id = 'secret'").run();
 report = await run(); assert.equal(report.cached, true); assert.equal(calls, 1, 'Private edits must not change a public report cache');
 sql.prepare("UPDATE checkins SET amount=2 WHERE goal_id='public' AND date='2026-11-10'").run();
 report = await run(); assert.equal(report.cached, false); assert.equal(calls, 2, 'Public edits invalidate cached results');
-for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-evidence', /검증/], ['repeated-title', /검증/], ['too-short', /검증/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
+for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-member', /검증/], ['invented-number', /검증/], ['repeated-title', /검증/], ['too-short', /검증/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
   fakeKind = kind; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts'); report = await run(); assert.equal(report.mode, 'rules'); assert.match(report.notice, expected);
   assert.ok(!JSON.stringify(report).includes('SECRET-PROVIDER-DETAIL'));
 }
