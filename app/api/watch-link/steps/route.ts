@@ -33,6 +33,28 @@ export async function POST(req: Request) {
     return json({ error: '한국 시간 기준 오늘의 걸음수와 조회 시각을 보내세요.' }, 400);
 
   const goalId = 'steps-watch-' + createHash('sha256').update(link.groupId + ':' + link.userId).digest('hex').slice(0, 32);
+  // A deliberately promoted integration goal keeps its deterministic ID.
+  // Only its original owner can send steps; other users keep private goals.
+  const shared = await db.prepare(`SELECT g.deleted_at AS deletedAt, g.period, g.unit,
+    COALESCE(p.target_value,p.target,g.target_value,g.target) AS target, p.user_id AS participantId
+    FROM shared_goals g LEFT JOIN shared_participants p ON p.goal_id=g.id AND p.user_id=?
+    WHERE g.id=? AND g.group_id=? AND g.creator_id=?`)
+    .bind(link.userId, goalId, link.groupId, link.userId)
+    .first<{ deletedAt: string | null; period: string; unit: string; target: number; participantId: string | null }>();
+  if (shared) {
+    if (shared.deletedAt || !shared.participantId || shared.period !== 'daily' || shared.unit !== '보')
+      return json({ error: '연결된 공동 걸음수 목표와 참여 상태를 확인하세요.' }, 409);
+    const result = await db.prepare(`INSERT INTO shared_checkins(goal_id,user_id,date,amount,performed_at,created_at)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(goal_id,user_id,date)
+      DO UPDATE SET amount=excluded.amount, performed_at=excluded.performed_at
+      WHERE excluded.performed_at > shared_checkins.performed_at OR shared_checkins.performed_at IS NULL`)
+      .bind(goalId, link.userId, date, steps, sampled.toISOString(), now.toISOString()).run();
+    const record = await db.prepare('SELECT amount FROM shared_checkins WHERE goal_id=? AND user_id=? AND date=?')
+      .bind(goalId, link.userId, date).first<{ amount: number }>();
+    return json({ ok: true, date, steps: record?.amount ?? steps, target: shared.target,
+      recorded: result.meta.changes > 0,
+      message: result.meta.changes > 0 ? '공동 목표의 오늘 걸음수를 갱신했습니다.' : '이미 반영한 기록이거나 더 최신 기록이 있습니다.' });
+  }
   const result = await db.batch([
     db.prepare(`INSERT INTO goals(id,group_id,user_id,title,period,target,target_value,unit,visibility,created_at)
       VALUES(?,?,?,'하루 7,000보','daily',7000,7000,'보','private',?) ON CONFLICT(id) DO NOTHING`)
@@ -50,3 +72,4 @@ export async function POST(req: Request) {
     recorded: result[1].meta.changes > 0,
     message: result[1].meta.changes > 0 ? '오늘 걸음수를 갱신했습니다.' : '이미 반영한 기록이거나 더 최신 기록이 있습니다.' });
 }
+

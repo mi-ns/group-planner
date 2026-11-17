@@ -55,7 +55,7 @@ export default function WatchLink() {
       <button style={button} disabled={demo||busy||!status?.linked||!goalId||goalId===status.goalId} onClick={()=>void act('PATCH')}>운동 목표 연결 저장</button>
       <hr style={{margin:'20px 0',borderColor:'#e2e8f0'}}/>
       <strong>걸음수 · 하루 7,000보</strong>
-      <p>첫 실제 전송 때 비공개 개인 목표가 생성됩니다. 오늘 누적값으로 갱신하며 같은 값을 다시 더하지 않습니다. 예를 들어 3,000보 다음에 4,500보를 보내면 4,500보로 표시됩니다. 이 숫자는 설명용 예시입니다.</p>
+      <p>기본적으로 첫 실제 전송 때 비공개 개인 목표가 생성됩니다. 데모방 민서의 걸음수는 본인 동의로 공동 목표에 공개한 연동 사례입니다. 오늘 누적값으로 갱신하며 같은 값을 다시 더하지 않습니다. 예를 들어 3,000보 다음에 4,500보를 보내면 4,500보로 표시됩니다. 이 숫자는 설명용 예시입니다.</p>
     </section>
     <section style={card}>
       <h2 style={{fontSize:20,fontWeight:700}}>2. 내 아이폰 연결</h2>

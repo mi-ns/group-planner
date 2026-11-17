@@ -31,6 +31,7 @@ type SharedParticipant = { goalId: string; userId: string; name: string; target:
 type SharedCheckin = Checkin & { userId: string };
 type Period = "daily" | "weekly" | "monthly" | "meeting";
 type Board = { notice?: {body: string; authorId: string; updatedAt: string} | null; groups: Group[]; members: Member[]; goals: Goal[]; checkins: Checkin[]; sharedGoals: SharedGoal[]; sharedParticipants: SharedParticipant[]; sharedCheckins: SharedCheckin[]; calendarRecords: CalendarRecord[]; today: string };
+const STEPS_SHOWCASE_ID = "steps-watch-8bf216a56cf521416b8dc043df70e99b";
 const kstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const kstTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
 const labels: Record<Period, string> = { daily: "일일", weekly: "주간", monthly: "월간", meeting: "모임" };
@@ -421,7 +422,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   }, [member, groupId, board.goals]);
   const visibleGoals = useMemo(() => board.goals, [board.goals]);
   const periodSharedGoals = board.sharedGoals.filter(goal => (goalPeriodFilter === "all" || goal.period === goalPeriodFilter) && (goal.period !== "meeting" || !goal.eventDate || goal.eventDate >= today));
-  const visibleSharedGoals = periodSharedGoals.filter(goal => !goalMember || board.sharedParticipants.some(person => person.goalId === goal.id && person.userId === goalMember)).sort((a, b) => sortMode === "title" ? a.title.localeCompare(b.title, "ko") : ({ daily: 0, weekly: 1, monthly: 2, meeting: 3 }[a.period] - { daily: 0, weekly: 1, monthly: 2, meeting: 3 }[b.period]));
+  const visibleSharedGoals = periodSharedGoals.filter(goal => !goalMember || board.sharedParticipants.some(person => person.goalId === goal.id && person.userId === goalMember)).sort((a, b) => a.id === STEPS_SHOWCASE_ID ? -1 : b.id === STEPS_SHOWCASE_ID ? 1 : sortMode === "title" ? a.title.localeCompare(b.title, "ko") : ({ daily: 0, weekly: 1, monthly: 2, meeting: 3 }[a.period] - { daily: 0, weekly: 1, monthly: 2, meeting: 3 }[b.period]));
   function sharedCount(goal: SharedGoal, userId: string) {
     if (goal.period === "meeting") return board.sharedCheckins.filter(c => c.goalId === goal.id && c.userId === userId && c.date === goal.eventDate).reduce((sum, c) => sum + c.amount, 0);
     const start = startOfPeriod(today, goal.period);
@@ -507,10 +508,18 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
                 const participants = board.sharedParticipants.filter(p => p.goalId === g.id);
                 const names = participants.map(p => p.name);
                 const split = Math.ceil(names.length / 2);
-                return <SwipeGoal key={g.id} name={g.title} hideToggle disabled={member.name.startsWith("방문자-") || saving} onEdit={() => openSharedGoal(g)} onDelete={() => void act({ action: "deleteSharedGoal", groupId, goalId: g.id })}><article className="shared-card mate-raid">
+                const showcase = g.id === STEPS_SHOWCASE_ID;
+                const stepsRecord = showcase ? board.sharedCheckins.find(c => c.goalId === g.id && c.userId === g.creatorId && c.date === today) : undefined;
+                const stepsTarget = participants.find(p => p.userId === g.creatorId)?.target ?? g.target;
+                return <SwipeGoal key={g.id} name={g.title} hideToggle disabled={member.name.startsWith("방문자-") || saving} onEdit={() => openSharedGoal(g)} onDelete={() => void act({ action: "deleteSharedGoal", groupId, goalId: g.id })}><article className="shared-card mate-raid" style={showcase ? {borderColor:"#72bda8",background:"linear-gradient(120deg,#f0fcf7,#f5f9ff)",boxShadow:"0 5px 18px #176b4910"} : undefined}>
                   <div className="mate-party-info">
                     <span className={`mate-goal-picture period-${g.period} ${g.eventDate ? "meeting-picture" : ""}`}>{g.eventDate ? <span className={`meeting-dday-tile dday-length-${Math.min(6, dDay(g.eventDate, today).length)}`} title={`일회성 모임 · ${g.eventDate}`} aria-label={`모임 ${dDay(g.eventDate, today)}`}>{dDay(g.eventDate, today)}</span> : <GoalIcon title={g.title} icon={g.icon}/>}<span className={`mate-period-badge ${g.eventDate ? "meeting-type-badge" : ""}`}>{labels[g.period]}</span></span>
-                    <div className="mate-party-copy"><div className="mate-party-title"><button type="button" disabled={member.name.startsWith("방문자-") || saving} onClick={() => openSharedGoal(g)} title="목표 편집">{g.title}</button></div><div className="mate-party-people" title={names.join(" · ")}>{names.length >= 4 ? <><span>{names.slice(0, split).join(" · ")}</span><span>{names.slice(split).join(" · ")}</span></> : <span>{names.join(" · ") || "참여자 없음"}</span>}</div>{g.eventDate && <span className="meeting-date">{g.eventDate.replaceAll("-", ".")}</span>}</div>
+                    <div className="mate-party-copy">{showcase && <span style={{display:"inline-block",fontSize:11,fontWeight:800,color:"#176b49",background:"#d9f3e7",borderRadius:20,padding:"3px 9px",marginBottom:6}}>연동 성공 사례 01 · 단축어</span>}<div className="mate-party-title"><button type="button" disabled={member.name.startsWith("방문자-") || saving} onClick={() => openSharedGoal(g)} title="목표 편집">{g.title}</button></div><div className="mate-party-people" title={names.join(" · ")}>{names.length >= 4 ? <><span>{names.slice(0, split).join(" · ")}</span><span>{names.slice(split).join(" · ")}</span></> : <span>{names.join(" · ") || "참여자 없음"}</span>}</div>{showcase && <div style={{marginTop:10,color:"#245645",lineHeight:1.6}}>
+                      <strong style={{display:"block",fontSize:22,fontVariantNumeric:"tabular-nums"}}>{stepsRecord ? `${formatValue(stepsRecord.amount)} / ${formatValue(stepsTarget)}보` : "오늘 전송 대기"}</strong>
+                      <span style={{display:"block",fontSize:12}}>단축어 실행 → 기기 선택 → 걸음수 반영</span>
+                      <span style={{display:"block",fontSize:11,color:"#64748b"}}>{stepsRecord?.performedAt ? `최근 기록 ${new Date(stepsRecord.performedAt).toLocaleTimeString("ko-KR", {timeZone:"Asia/Seoul",hour:"2-digit",minute:"2-digit"})}` : "선택한 기기의 실제 기록을 표시합니다."} · 매일 자동 실행은 별도 설정</span>
+                      <a href="/watch-link" style={{display:"inline-block",fontSize:12,fontWeight:700,marginTop:6,textDecoration:"underline"}}>내 걸음수도 연결하기 →</a>
+                    </div>}{g.eventDate && <span className="meeting-date">{g.eventDate.replaceAll("-", ".")}</span>}</div>
                   </div>
                   <div className={`mate-portrait-row portrait-count-${Math.min(6, participants.length)}`} aria-label="참여자 진행도">{participants.map(p => { const n = sharedCount(g, p.userId), goalTarget = p.target ?? g.target, ratio = Math.min(100, Math.round(n / goalTarget * 100)); const color = n >= goalTarget ? "#36a476" : n > 0 ? "#e4aa34" : "#aebbc4"; const own = p.userId === member.id; return <ProgressPortrait percentage={ratio} ringColor={color} key={p.userId} onClick={() => openParticipantRecord(g, p)} aria-label={`${p.name}${own ? " (나)" : ""}, ${formatValue(n)}/${formatValue(goalTarget)} ${g.unit}, ${ratio}% 진행, 오늘 기록 입력`} title={`${p.name}: ${formatValue(n)}/${formatValue(goalTarget)} ${g.unit} · 기록 입력`} ><ProfileAvatar name={p.name} avatar={board.members.find(m => m.userId === p.userId)?.avatar} className="avatar-face"/></ProgressPortrait>; })}</div>
                 </article></SwipeGoal>;
@@ -596,4 +605,5 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     </DialogContent></Dialog>
   </div>;
 }
+
 
