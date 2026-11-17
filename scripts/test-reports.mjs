@@ -41,14 +41,14 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     const writing = {
       headline: '출석부 다음에는 완료 목록을 펼치세요',
       cards: f.people.map((p, i) => ({ memberId: p.id, title: ['출석의 지분', '목표의 견적', '기록의 무게', '결산의 차이', '완료의 조건', '계획의 뒷면'][i],
-        comment: `${['꾸준함을', '목표 설정을', '기록의 흐름을', '남긴 증거를', '완료 기준을', '계획의 크기를'][i]} 살펴볼 차례입니다. 기록한 내용만으로 정해 둔 목표량까지 저절로 채워지지는 않으니 출석과 완료를 구분해 봐야 합니다. 목표를 더 늘리기 전에 지금의 분량을 점검하고, 다음 결산에는 실제 기록에 맞는 계획을 가져와 보세요.` })),
+        comment: `${['꾸준함을', '목표 설정을', '기록의 흐름을', '남긴 증거를', '완료 기준을', '계획의 크기를'][i]} 살펴볼 차례입니다. 기록한 내용만으로 정해 둔 목표량까지 저절로 채워지지는 않으니 출석과 완료를 구분해 봐야 합니다. 목표를 더 늘리기 전에 지금의 분량을 점검하고, 다음 결산에는 실제 기록에 맞는 계획을 가져와 보세요. 계획의 크기만 키우면 결산에서 확인할 빈칸도 커지니, 이미 남긴 기록이 목표와 어떻게 연결되는지 살펴봐야 합니다. 좋은 의도를 실적처럼 더해서 계산하지 말고, 실제로 채운 부분을 먼저 정리하는 편이 좋겠습니다. 다음에 확인할 기준도 그 자료 안에서 정해 보세요.` })),
       patternTitle: '등장한 사람과 끝낸 목표', next: { title: '목표에 현실 반영하기', body: f.nextSuggestion },
     };
     const schema = request.text.format.schema.properties;
     assert.equal(schema.cards.minItems, f.people.length); assert.equal(schema.cards.maxItems, f.people.length);
     schema.cards.items.anyOf.forEach((card, i) => {
       assert.deepEqual(card.properties.memberId.enum, [f.people[i].id]);
-      assert.equal(card.properties.comment.minLength, 120); assert.equal(card.properties.comment.maxLength, 220);
+      assert.equal(card.properties.comment.minLength, 250); assert.equal(card.properties.comment.maxLength, 400);
       assert.equal(card.properties.comment.pattern, '^[^0-9０-９]*$');
       assert.ok(!('evidenceIds' in card.properties), 'The model cannot assign or rewrite evidence');
     });
@@ -56,6 +56,8 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     if (fakeKind === 'wrong-member') writing.cards[0].memberId = 'secret-member';
     if (fakeKind === 'invented-number') writing.cards[0].comment += ' 99번 실패했습니다.';
     if (fakeKind === 'repeated-title') writing.cards[1].title = writing.cards[0].title;
+    if (fakeKind === 'repeated-body') writing.cards[1].comment = writing.cards[0].comment;
+    if (fakeKind === 'too-long') writing.cards[0].comment = '가'.repeat(401);
     if (fakeKind === 'too-short') writing.cards[0].comment = '기록을 더 남겨 주세요.';
     return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(writing) }] }] });
   },
@@ -104,7 +106,7 @@ facts = buildReportFacts({ members: [person], goals: [{ ...goal, visibility: 'pr
 assert.equal(facts.recordCount, 0); assert.equal(facts.total, 0);
 console.log('PASS: KST eligibility, leap year, year/week boundaries, unfinished cycles, private goal exclusion');
 
-const { validateReportWriting } = await api('lib/report-ai.ts');
+const { validateReportWriting, reportEditorialAssignments, reportEditorialInput } = await api('lib/report-ai.ts');
 const voiceBase = buildReportFacts({ members: [person], goals: [goal], records }, 'weekly', '2026-11-09', '2026-11-16');
 for (const traits of [
   { records: 0, activeDays: 0, streak: 0, done: 0, total: 0, rate: null },
@@ -137,6 +139,30 @@ for (const traits of [
   assert.throws(() => validateReportWriting(repeated, sample), /repeats/);
 }
 console.log('PASS: six-member title/body variety across ten patterns, detailed paragraphs, evidence validation, stable results');
+
+for (const [range, anchor] of [['weekly', '2026-12-28'], ['monthly', '2026-12-01'], ['yearly', '2026-01-01']]) {
+  for (let count = 1; count <= 6; count++) {
+    const sample = plain(voiceBase); sample.range = range;
+    sample.window = plain(reportWindow(range, anchor, '2030-01-01'));
+    sample.people = Array.from({ length: count }, (_, i) => ({ ...plain(voiceBase.people[0]), id: `m${i}` }));
+    const assigned = plain(reportEditorialAssignments(sample));
+    const counts = ['dry', 'friend', 'direct'].map(id => assigned.filter(item => item.tone.id === id).length);
+    assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, 'Tone allocation must remain balanced for every roster size');
+    assert.equal(new Set(assigned.map(item => item.frame.motif)).size, count, 'Every member needs a distinct metaphor');
+    assert.equal(new Set(assigned.map(item => item.frame.ending)).size, count, 'Every member needs a distinct ending direction');
+    sample.people.forEach(p => { p.records++; });
+    assert.deepEqual(plain(reportEditorialAssignments(sample)), assigned, 'Refreshing or editing records cannot reshuffle tones');
+    const seen = assigned.map(item => new Set([item.tone.id]));
+    for (let step = 1; step <= 2; step++) {
+      sample.window = plain(reportWindow(range, moveReportPeriod(range, anchor, step), '2030-01-01'));
+      reportEditorialAssignments(sample).forEach((item, i) => seen[i].add(item.tone.id));
+    }
+    assert.ok(seen.every(tones => tones.size === 3), 'Every member cycles through all three voices, including year boundaries');
+  }
+}
+const styleInput = reportEditorialInput(voiceBase);
+assert.equal(styleInput.people[0].editorialStyle.memberId, voiceBase.people[0].id);
+console.log('PASS: balanced tone rotation for one to six members, distinct metaphors/endings, stable refresh, week/month/year rollover');
 
 function insert(table, row) { sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row)); }
 insert('groups', { id: 'report-test', name: '리포트 테스트', invite_code: 'TESTREPO', owner_id: 'alice', created_at: '2026-01-01T00:00:00Z' });
@@ -203,7 +229,7 @@ sql.prepare("UPDATE goals SET title = 'NEW-PRIVATE-TITLE' WHERE id = 'secret'").
 report = await run(); assert.equal(report.cached, true); assert.equal(calls, 1, 'Private edits must not change a public report cache');
 sql.prepare("UPDATE checkins SET amount=2 WHERE goal_id='public' AND date='2026-11-10'").run();
 report = await run(); assert.equal(report.cached, false); assert.equal(calls, 2, 'Public edits invalidate cached results');
-for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-member', /검증/], ['invented-number', /검증/], ['repeated-title', /검증/], ['too-short', /검증/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
+for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-member', /검증/], ['invented-number', /검증/], ['repeated-title', /검증/], ['repeated-body', /검증/], ['too-long', /검증/], ['too-short', /검증/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
   fakeKind = kind; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts'); report = await run(); assert.equal(report.mode, 'rules'); assert.match(report.notice, expected);
   assert.ok(!JSON.stringify(report).includes('SECRET-PROVIDER-DETAIL'));
 }
@@ -227,3 +253,4 @@ session.name = '방문자-123'; sql.exec('DELETE FROM group_report_cache; DELETE
 report = await run(); assert.equal(report.mode, 'rules'); assert.equal(calls, beforeLimit);
 console.log('PASS: concurrent request deduplication, persisted daily quota, cached access after quota, visitor budget isolation');
 console.log('All report tests passed (no live API calls).');
+
