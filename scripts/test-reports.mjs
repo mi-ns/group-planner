@@ -49,13 +49,15 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     schema.cards.items.anyOf.forEach((card, i) => {
       assert.deepEqual(card.properties.memberId.enum, [f.people[i].id]);
       assert.equal(card.properties.comment.minLength, 250); assert.equal(card.properties.comment.maxLength, 400);
-      assert.equal(card.properties.comment.pattern, '^[^0-9０-９]*$');
+      assert.ok(!new RegExp(card.properties.comment.pattern).test('문장 안의 {구조}'));
+      assert.ok(!new RegExp(card.properties.comment.pattern).test('문장 안의 [목록]'));
       assert.ok(!('evidenceIds' in card.properties), 'The model cannot assign or rewrite evidence');
     });
     assert.ok(!('summary' in schema) && !('pattern' in schema), 'Calculated summaries cannot be replaced by AI');
     if (fakeKind === 'wrong-member') writing.cards[0].memberId = 'secret-member';
     if (fakeKind === 'invented-number') writing.cards[0].comment += ' 99번 실패했습니다.';
     if (fakeKind === 'repeated-title') writing.cards[1].title = writing.cards[0].title;
+    if (fakeKind === 'format-fragment') writing.cards[0].comment += '}],';
     if (fakeKind === 'repeated-body') writing.cards[1].comment = writing.cards[0].comment;
     if (fakeKind === 'too-long') writing.cards[0].comment = '가'.repeat(401);
     if (fakeKind === 'too-short') writing.cards[0].comment = '기록을 더 남겨 주세요.';
@@ -229,7 +231,7 @@ sql.prepare("UPDATE goals SET title = 'NEW-PRIVATE-TITLE' WHERE id = 'secret'").
 report = await run(); assert.equal(report.cached, true); assert.equal(calls, 1, 'Private edits must not change a public report cache');
 sql.prepare("UPDATE checkins SET amount=2 WHERE goal_id='public' AND date='2026-11-10'").run();
 report = await run(); assert.equal(report.cached, false); assert.equal(calls, 2, 'Public edits invalidate cached results');
-for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-member', /검증/], ['invented-number', /검증/], ['repeated-title', /검증/], ['repeated-body', /검증/], ['too-long', /검증/], ['too-short', /검증/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
+for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-member', /검증/], ['invented-number', /검증/], ['repeated-title', /검증/], ['repeated-body', /검증/], ['format-fragment', /검증/], ['too-long', /검증/], ['too-short', /검증/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
   fakeKind = kind; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts'); report = await run(); assert.equal(report.mode, 'rules'); assert.match(report.notice, expected);
   assert.ok(!JSON.stringify(report).includes('SECRET-PROVIDER-DETAIL'));
 }
