@@ -45,7 +45,7 @@ export async function GET(request: Request) {
     const firstDay = new Date(`${monthStart}T00:00:00Z`);
     firstDay.setUTCDate(firstDay.getUTCDate() - ((firstDay.getUTCDay() + 6) % 7));
     const calendarStart = firstDay.toISOString().slice(0, 10);
-    const [groupRows, notice, members, goals, checkins, sharedGoals, sharedParticipants, sharedCheckins, calendarShared, calendarPersonal] = await Promise.all([
+    const [groupRows, notice, members, goals, checkins, sharedGoals, sharedParticipants, sharedCheckins, calendarShared, calendarPersonal, linkedMembers] = await Promise.all([
       DB.prepare("SELECT g.id, g.name, g.invite_code AS inviteCode, g.owner_id AS ownerId, g.deputy_id AS deputyId FROM groups g WHERE g.id = ?").bind(groupId).all<Row>(),
       DB.prepare("SELECT body, author_id AS authorId, updated_at AS updatedAt FROM group_notices WHERE group_id = ?").bind(groupId).first(),
       DB.prepare("SELECT user_id AS userId, name, avatar, stamp_shapes AS stampShapes FROM members WHERE group_id = ? AND kicked_at IS NULL ORDER BY joined_at").bind(groupId).all<Row>(),
@@ -56,6 +56,7 @@ export async function GET(request: Request) {
       DB.prepare("SELECT c.goal_id AS goalId, c.user_id AS userId, c.date, c.amount, c.performed_at AS performedAt FROM shared_checkins c JOIN shared_goals g ON g.id = c.goal_id JOIN shared_participants p ON p.goal_id = c.goal_id AND p.user_id = c.user_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND (g.period = 'meeting' OR c.date >= ?)").bind(groupId, historyStart).all<Row>(),
       DB.prepare("SELECT 'shared' AS scope, c.goal_id AS goalId, c.user_id AS userId, m.name, g.title, g.period, g.unit, c.date, c.amount, c.performed_at AS performedAt FROM shared_checkins c JOIN shared_goals g ON g.id = c.goal_id JOIN members m ON m.group_id = g.group_id AND m.user_id = c.user_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND c.date >= ? AND c.date < ? ORDER BY c.date, c.performed_at").bind(groupId, fullHistory ? "0000-01-01" : calendarStart, fullHistory ? `${todayKst()}T` : monthEnd).all<Row>(),
       DB.prepare("SELECT 'personal' AS scope, c.goal_id AS goalId, g.user_id AS userId, m.name, g.title, g.period, g.unit, c.date, c.amount, c.performed_at AS performedAt FROM checkins c JOIN goals g ON g.id = c.goal_id JOIN members m ON m.group_id = g.group_id AND m.user_id = g.user_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND (g.visibility = 'group' OR g.user_id = ?) AND c.date >= ? AND c.date < ? ORDER BY c.date, c.performed_at").bind(groupId, user.userId, fullHistory ? "0000-01-01" : calendarStart, fullHistory ? `${todayKst()}T` : monthEnd).all<Row>(),
+      DB.prepare("SELECT DISTINCT l.user_id AS userId FROM watch_links l JOIN members m ON m.group_id=l.group_id AND m.user_id=l.user_id JOIN goals g ON g.id=l.goal_id WHERE l.group_id=? AND l.expires_at>? AND m.kicked_at IS NULL AND m.blocked_at IS NULL AND g.deleted_at IS NULL").bind(groupId, new Date().toISOString()).all<{ userId: string }>(),
     ]);
     const starterAvatars: Record<string, string> = { "재호": "fox", "도윤": "penguin", "민준": "bear", "지호": "rabbit" };
     const characterOptions = ["fox", "penguin", "bear", "rabbit"];
@@ -79,7 +80,7 @@ export async function GET(request: Request) {
     visibleMembers.sort((a, b) => memberPriority(a.userId) - memberPriority(b.userId));
     const memberOrder = new Map(visibleMembers.map((member, index) => [member.userId, index]));
     sharedParticipants.results.sort((a, b) => (memberOrder.get(a.userId) ?? Infinity) - (memberOrder.get(b.userId) ?? Infinity));
-    return json({ groups, notice, members: visibleMembers, goals: goals.results, checkins: checkins.results, sharedGoals: sharedGoals.results, sharedParticipants: sharedParticipants.results, sharedCheckins: sharedCheckins.results, calendarRecords: [...calendarShared.results, ...calendarPersonal.results], today: todayKst() });
+    return json({ groups, notice, linkedUserIds: linkedMembers.results.map(m => m.userId), members: visibleMembers, goals: goals.results, checkins: checkins.results, sharedGoals: sharedGoals.results, sharedParticipants: sharedParticipants.results, sharedCheckins: sharedCheckins.results, calendarRecords: [...calendarShared.results, ...calendarPersonal.results], today: todayKst() });
   } catch (error) {
     console.error("Board load failed", error);
     return json({ error: "현황을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);
@@ -308,4 +309,5 @@ export async function POST(request: Request) {
     return json({ error: "저장하지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);
   }
 }
+
 

@@ -9,6 +9,7 @@ import CalendarPanel, { DayEditor, quickAmounts, type CalendarRecord } from "@/a
 import GroupOwnerPanel from "@/components/group-owner-panel";
 import SiteMenu from "@/components/site-menu";
 import SwipeGoal from "@/components/swipe-goal";
+import IntegrationBadge from "@/components/integration-badge";
 import ProgressPortrait from "@/components/progress-portrait";
 import TrashPanel from "@/components/trash-panel";
 import GoalIcon from "@/components/goal-icon";
@@ -30,7 +31,7 @@ type SharedGoal = { id: string; creatorId: string; title: string; icon: string |
 type SharedParticipant = { goalId: string; userId: string; name: string; target: number | null; joinedAt: string };
 type SharedCheckin = Checkin & { userId: string };
 type Period = "daily" | "weekly" | "monthly" | "meeting";
-type Board = { notice?: {body: string; authorId: string; updatedAt: string} | null; groups: Group[]; members: Member[]; goals: Goal[]; checkins: Checkin[]; sharedGoals: SharedGoal[]; sharedParticipants: SharedParticipant[]; sharedCheckins: SharedCheckin[]; calendarRecords: CalendarRecord[]; today: string };
+type Board = { linkedUserIds?: string[]; notice?: {body: string; authorId: string; updatedAt: string} | null; groups: Group[]; members: Member[]; goals: Goal[]; checkins: Checkin[]; sharedGoals: SharedGoal[]; sharedParticipants: SharedParticipant[]; sharedCheckins: SharedCheckin[]; calendarRecords: CalendarRecord[]; today: string };
 const STEPS_SHOWCASE_ID = "steps-watch-8bf216a56cf521416b8dc043df70e99b";
 const kstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const kstTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
@@ -514,7 +515,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
                     <span className={`mate-goal-picture period-${g.period} ${g.eventDate ? "meeting-picture" : ""}`}>{g.eventDate ? <span className={`meeting-dday-tile dday-length-${Math.min(6, dDay(g.eventDate, today).length)}`} title={`일회성 모임 · ${g.eventDate}`} aria-label={`모임 ${dDay(g.eventDate, today)}`}>{dDay(g.eventDate, today)}</span> : <GoalIcon title={g.title} icon={g.icon}/>}<span className={`mate-period-badge ${g.eventDate ? "meeting-type-badge" : ""}`}>{labels[g.period]}</span></span>
                     <div className="mate-party-copy"><div className="mate-party-title"><button type="button" disabled={member.name.startsWith("방문자-") || saving} onClick={() => openSharedGoal(g)} title="목표 편집">{showcase ? g.title.replace(" · 단축어 연동", "") : g.title}</button></div><div className="mate-party-people" title={names.join(" · ")}>{names.length >= 4 ? <><span>{names.slice(0, split).join(" · ")}</span><span>{names.slice(split).join(" · ")}</span></> : <span>{names.join(" · ") || "참여자 없음"}</span>}</div>{g.eventDate && <span className="meeting-date">{g.eventDate.replaceAll("-", ".")}</span>}</div>
                   </div>
-                  <div className={`mate-portrait-row portrait-count-${Math.min(6, participants.length)}`} aria-label="참여자 진행도">{participants.map(p => { const n = sharedCount(g, p.userId), goalTarget = p.target ?? g.target, ratio = Math.min(100, Math.round(n / goalTarget * 100)); const color = n >= goalTarget ? "#36a476" : n > 0 ? "#e4aa34" : "#aebbc4"; const own = p.userId === member.id; return <ProgressPortrait percentage={ratio} ringColor={color} key={p.userId} onClick={() => openParticipantRecord(g, p)} aria-label={`${p.name}${own ? " (나)" : ""}, ${formatValue(n)}/${formatValue(goalTarget)} ${g.unit}, ${ratio}% 진행, 오늘 기록 입력`} title={`${p.name}: ${formatValue(n)}/${formatValue(goalTarget)} ${g.unit} · 기록 입력`} ><ProfileAvatar name={p.name} avatar={board.members.find(m => m.userId === p.userId)?.avatar} className="avatar-face"/>{showcase && p.userId === g.creatorId && <span className="steps-link-badge" role="img" aria-label="단축어 걸음수 연동" title="단축어 걸음수 연동 · 실행 후 기기를 선택하면 반영됩니다." style={{position:"absolute",right:"8%",top:"3%",width:"10%",height:"10%",minWidth:6,minHeight:6,borderRadius:"50%",background:"#0071e3",boxShadow:"0 0 0 1px #fff",display:"grid",placeItems:"center",zIndex:3,pointerEvents:"none"}}><svg viewBox="0 0 12 12" width="100%" height="100%" aria-hidden="true"><path d="M7 1 3 6h3l-1 5 4-6H6z" fill="white"/></svg></span>}</ProgressPortrait>; })}</div>
+                  <div className={`mate-portrait-row portrait-count-${Math.min(6, participants.length)}`} aria-label="참여자 진행도">{participants.map(p => { const n = sharedCount(g, p.userId), goalTarget = p.target ?? g.target, ratio = Math.min(100, Math.round(n / goalTarget * 100)); const color = n >= goalTarget ? "#36a476" : n > 0 ? "#e4aa34" : "#aebbc4"; const own = p.userId === member.id; return <ProgressPortrait percentage={ratio} ringColor={color} key={p.userId} onClick={() => openParticipantRecord(g, p)} aria-label={`${p.name}${own ? " (나)" : ""}, ${formatValue(n)}/${formatValue(goalTarget)} ${g.unit}, ${ratio}% 진행, 오늘 기록 입력`} title={`${p.name}: ${formatValue(n)}/${formatValue(goalTarget)} ${g.unit} · 기록 입력`} ><ProfileAvatar name={p.name} avatar={board.members.find(m => m.userId === p.userId)?.avatar} className="avatar-face"/>{showcase && p.userId === g.creatorId && board.linkedUserIds?.includes(p.userId) && <IntegrationBadge/>}</ProgressPortrait>; })}</div>
                 </article></SwipeGoal>;
               }) : <div className="list-empty shared-empty">{goalPeriodFilter !== "all" ? "선택한 종류의 모임 목표가 없습니다." : goalMember ? `${activeMembers.find(person => person.userId === goalMember)?.name ?? "선택한 사람"}이 참여한 모임 목표가 없습니다.` : <>아직 모임 목표가 없습니다. <button onClick={() => openSharedGoal()}>첫 목표 만들기 <ArrowRight size={15}/></button></>}</div>}</div>
             </section>
@@ -535,7 +536,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
                   </div>
                   <div className="mate-portrait-row portrait-count-1" aria-label="내 진행도">
                     <ProgressPortrait percentage={ratio} ringColor={color} disabled={saving} onClick={() => openRecord(g, "personal", g.target, member.id, member.name, today)} aria-label={`${g.title}, ${formatValue(n)}/${formatValue(g.target)} ${g.unit}, ${ratio}% 진행, 오늘 기록 입력`} title={`${member.name}: ${formatValue(n)}/${formatValue(g.target)} ${g.unit} · 기록 입력`}>
-                      <ProfileAvatar name={member.name} avatar={board.members.find(m => m.userId === member.id)?.avatar} className="avatar-face"/>
+                      <ProfileAvatar name={member.name} avatar={board.members.find(m => m.userId === member.id)?.avatar} className="avatar-face"/>{g.id.startsWith("steps-watch-") && board.linkedUserIds?.includes(member.id) && <IntegrationBadge/>}
                     </ProgressPortrait>
                   </div>
                 </article>
@@ -598,5 +599,6 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     </DialogContent></Dialog>
   </div>;
 }
+
 
 
