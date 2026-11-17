@@ -36,7 +36,7 @@ export default function WatchLink() {
     <a href="/">← 그룹 플래너</a>
     <h1 style={{fontSize:30,fontWeight:750,marginTop:24}}>운동·걸음수 연결</h1>
     <p>하나의 아이폰 단축어로 운동 완료와 오늘 걸음수를 기록합니다.</p>
-    <p style={{color:'#64748b'}}>단축어 통합본은 기기 검증 중입니다. 검증된 iCloud 설치 링크는 아직 제공되지 않습니다.</p>
+    <p style={{color:'#64748b'}}>기기 선택과 걸음수 전송을 확인한 단축어입니다. 추가할 때 본인 연결 키를 입력하고, 실행할 때마다 기록을 가져올 기기 하나를 선택하세요.</p>
     {status?.mode==='live'&&<button style={button} onClick={()=>{setPreview(!preview);setMessage('');}}>{preview?'내 연결 설정으로 돌아가기':'데모 화면 미리보기'}</button>}
     <section style={{...card,background:demo?'#fff8e7':'#f2f6ff'}} aria-label="연결 상태">
       <strong>{!status?'연결 상태 확인 중…':demo?'화면 미리보기 · 실제 연결 안 함':status.linked?'유효한 연결 키 있음':'아직 연결 키가 없습니다'}</strong>
@@ -64,17 +64,24 @@ export default function WatchLink() {
       <button style={button} disabled={demo||busy||!status?.linked} onClick={()=>void act('DELETE')}>연결 해제</button>
       {!demo&&token&&<label style={{display:'block',marginTop:16}}>개인 연결 키 · 공유하지 마세요<textarea readOnly value={token} style={{display:'block',width:'100%',padding:12,wordBreak:'break-all'}}/></label>}
       <p role="status">{message}</p>
-      <p>공유용 단축어에는 개인 키와 작성자의 워치를 고정하지 않습니다. 설치자는 자신의 키와 기록 출처를 설정해야 합니다.</p>
-      <button style={button} disabled>통합 단축어 설치 링크 · 준비 중</button>
+      <p>공유용 단축어에 개인 연결 키나 특정 워치가 고정되어 있지 않습니다. 설치할 때 본인 연결 키를 입력하고 건강 데이터 접근을 허용하세요.</p>
+      <a style={{...button,display:'inline-block',background:'#17243b',color:'#fff',textDecoration:'none'}} href="https://www.icloud.com/shortcuts/f180164b603f49ee8319727d2949c6f5" target="_blank" rel="noopener noreferrer">아이폰에 단축어 추가</a>
+      <ol style={{listStyle:'decimal',paddingLeft:20,marginTop:16}}>
+        <li>아이폰에서 설치 링크를 열고, 본인 연결 키를 입력해 단축어를 추가하세요.</li>
+        <li>단축어 목록에서 카드 오른쪽 위 ▶를 눌러 실행하세요. 편집 화면에서는 기기 선택창이 뜨지 않습니다.</li>
+        <li>건강 데이터 접근을 허용하고, 오늘 걸음수를 기록한 본인의 Apple Watch 또는 iPhone 하나를 선택하세요.</li>
+        <li>전송 후 그룹 플래너에서 오늘 걸음수가 반영됐는지 확인하세요.</li>
+      </ol>
+      {demo&&<p>설치 링크는 열어볼 수 있지만, 이 데모 화면에서는 연결 키 발급이나 실제 기록 전송을 제공하지 않습니다.</p>}
     </section>
     <section style={card}>
       <h2 style={{fontSize:20,fontWeight:700}}>3. 언제 기록되나요?</h2>
       <ul style={{listStyle:'disc',paddingLeft:20}}>
-        <li><strong>직접 실행:</strong> 오늘 걸음수를 전송합니다. 실행했다는 이유로 운동 완료를 기록하지 않습니다.</li>
-        <li><strong>운동 종료 자동화:</strong> 아이폰에서 별도로 설정한 뒤, 통합 단축어에 workout 입력을 전달하면 운동 완료와 걸음수를 순서대로 전송하도록 구성합니다.</li>
-        <li><strong>정해진 시간 자동화:</strong> 아이폰에서 시간 자동화를 별도로 설정하고 입력 없이 실행하면 걸음수만 갱신할 수 있습니다.</li>
+        <li><strong>직접 실행:</strong> 기기를 선택하면 해당 기기의 오늘 걸음수를 전송합니다. 실행했다는 이유로 운동 완료를 기록하지 않습니다.</li>
+        <li><strong>운동 종료 자동화:</strong> 아이폰에서 별도로 설정하고 단축어에 workout 입력을 전달하면 운동 완료 전송 후 걸음수 기기 선택으로 이어집니다. 걸음수 전송에는 기기를 선택하는 조작이 필요합니다.</li>
+        <li><strong>정해진 시간 자동화:</strong> 아이폰에서 별도로 설정할 수 있지만, 현재 버전은 실행할 때마다 기기를 선택해야 하므로 완전한 무인 자동 전송은 아닙니다.</li>
       </ul>
-      <p>사이트 접속이나 단축어 설치만으로 자동화가 켜지지는 않습니다. 현재 통합본은 맥 서명과 실제 아이폰 시험이 필요합니다. 실시간 연속 동기화는 지원하지 않습니다.</p>
+      <p>공유 링크로 아이폰에 바로 추가할 수 있으며, 받는 사람이 맥에서 서명할 필요는 없습니다. 사이트 접속이나 단축어 설치만으로 자동화가 켜지지는 않습니다. 실시간 연속 동기화는 지원하지 않습니다.</p>
       <p>걸음수는 선택한 한 기기의 기록을 사용합니다. 건강 앱의 여러 기기 통합값과 다를 수 있으며, 건강 데이터 권한이나 네트워크 문제로 전송되지 않을 수 있습니다.</p>
     </section>
   </main>;
