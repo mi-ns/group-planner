@@ -30,7 +30,8 @@ export async function POST(req: Request) {
   if (!m) return json({error:'먼저 본인 계정으로 로그인하세요.'},401);
   const group = await db.prepare('SELECT invite_code, owner_id FROM groups WHERE id=?').bind(m.groupId).first<{invite_code:string;owner_id:string}>();
   if (!group) return json({error:'모임을 찾을 수 없습니다.'},403);
-  if (group.invite_code==='DEMOABCD' && group.owner_id!==m.userId) return json({error:'데모방에서는 방장 계정만 워치를 연결할 수 있습니다. 민서 계정으로 로그인하세요.'},403);
+  const member = await db.prepare('SELECT blocked_at FROM members WHERE group_id=? AND user_id=? AND kicked_at IS NULL').bind(m.groupId,m.userId).first<{blocked_at:string|null}>();
+  if (!member || member.blocked_at) return json({error:'현재 참여 중인 계정만 연결할 수 있습니다.'},403);
   const existing = await db.prepare('SELECT goal_id AS goalId FROM watch_links WHERE group_id=? AND user_id=?').bind(m.groupId,m.userId).first<{goalId:string}>();
   const id = existing?.goalId || `watch-${hash(m.groupId+':'+m.userId).slice(0,32)}`;
   const now = new Date().toISOString();
@@ -49,18 +50,18 @@ export async function GET() {
   if (!m) return json({mode:'preview',reason:'로그인 전 미리보기',linked:false,goals:[]});
   const group = await db.prepare('SELECT invite_code, owner_id FROM groups WHERE id=?').bind(m.groupId).first<{invite_code:string;owner_id:string}>();
   const member = await db.prepare('SELECT blocked_at FROM members WHERE group_id=? AND user_id=?').bind(m.groupId,m.userId).first<{blocked_at:string|null}>();
-  if (!group || !member || member.blocked_at || (group.invite_code==='DEMOABCD' && group.owner_id!==m.userId))
+  if (!group || !member || member.blocked_at)
     return json({mode:'preview',reason:'공용 데모 · 화면 미리보기',linked:false,goals:[]});
   const link = await db.prepare('SELECT goal_id AS goalId, expires_at AS expires FROM watch_links WHERE group_id=? AND user_id=? AND expires_at>?').bind(m.groupId,m.userId,new Date().toISOString()).first<{goalId:string;expires:string}>();
   const goals = await db.prepare("SELECT id,title FROM goals WHERE group_id=? AND user_id=? AND unit='회' AND deleted_at IS NULL ORDER BY created_at").bind(m.groupId,m.userId).all<{id:string;title:string}>();
-  return json({mode:'live',name:m.name,linked:!!link,goalId:link?.goalId,expires:link?.expires,goals:goals.results});
+  return json({mode:'live',publicDemo:group.invite_code==='DEMOABCD',name:m.name,linked:!!link,goalId:link?.goalId,expires:link?.expires,goals:goals.results});
 }
 export async function PATCH(req: Request) {
   if (!await sameOrigin(req)) return json({error:'잘못된 출처입니다.'},403);
   const m = await getMemberSession();
   if (!m) return json({error:'로그인이 필요합니다.'},401);
   const group = await db.prepare('SELECT invite_code,owner_id FROM groups WHERE id=?').bind(m.groupId).first<{invite_code:string;owner_id:string}>();
-  if (!group || (group.invite_code==='DEMOABCD' && group.owner_id!==m.userId)) return json({error:'공용 데모는 화면 미리보기만 가능합니다.'},403);
+  if (!group) return json({error:'모임을 찾을 수 없습니다.'},403);
   let body: {goalId?:unknown};
   try { body=await req.json(); } catch { return json({error:'잘못된 요청입니다.'},400); }
   if (!body || typeof body.goalId!=='string') return json({error:'운동 목표를 선택하세요.'},400);

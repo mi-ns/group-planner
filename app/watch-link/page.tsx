@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-type Status = { mode:'preview'|'live'; reason?:string; name?:string; linked:boolean; goalId?:string; expires?:string; goals:{id:string;title:string}[] };
+type Status = { mode:'preview'|'live'; reason?:string; publicDemo?:boolean; name?:string; linked:boolean; goalId?:string; expires?:string; goals:{id:string;title:string}[] };
 export default function WatchLink() {
   const [status,setStatus]=useState<Status|null>(null);
   const [preview,setPreview]=useState(false);
@@ -37,7 +37,7 @@ export default function WatchLink() {
     <h1 style={{fontSize:30,fontWeight:750,marginTop:24}}>운동·걸음수 연결</h1>
     <p>하나의 아이폰 단축어로 운동 완료와 오늘 걸음수를 기록합니다.</p>
     <p style={{color:'#64748b'}}>기기 선택과 걸음수 전송을 확인한 단축어입니다. 추가할 때 본인 연결 키를 입력하고, 실행할 때마다 기록을 가져올 기기 하나를 선택하세요.</p>
-    {status?.mode==='live'&&<button style={button} onClick={()=>{setPreview(!preview);setMessage('');}}>{preview?'내 연결 설정으로 돌아가기':'데모 화면 미리보기'}</button>}
+    {status?.mode==='live'&&<button style={button} onClick={()=>{setPreview(!preview);setMessage('');}}>{preview?'내 연결 설정으로 돌아가기':'설정 화면 미리보기'}</button>}
     <section style={{...card,background:demo?'#fff8e7':'#f2f6ff'}} aria-label="연결 상태">
       <strong>{!status?'연결 상태 확인 중…':demo?'화면 미리보기 · 실제 연결 안 함':status.linked?'유효한 연결 키 있음':'아직 연결 키가 없습니다'}</strong>
       <p>{demo?'이 화면은 기능 소개용입니다. 건강 데이터를 읽거나 전송하지 않으며, 목표와 기록도 생성하지 않습니다.':status?.linked?'키가 있다는 뜻이며, 아이폰 자동화가 켜졌거나 건강 데이터가 수신됐다는 뜻은 아닙니다.':'본인 계정에서 연결 키를 만든 뒤 아이폰 단축어에 입력하세요.'}</p>
@@ -59,7 +59,8 @@ export default function WatchLink() {
     </section>
     <section style={card}>
       <h2 style={{fontSize:20,fontWeight:700}}>2. 내 아이폰 연결</h2>
-      {demo?<p>공용 데모에서는 연결 키를 발급하지 않습니다. 실제 연결은 개인 계정 또는 데모방 방장 계정에서 가능합니다.</p>:<p>운동과 걸음수에 같은 키를 사용합니다. 기존 키가 있으면 다시 만들 필요가 없습니다.</p>}
+      {demo?<p>미리보기에서는 키를 발급하지 않습니다. 로그인하거나 ‘내 연결 설정으로 돌아가기’를 누르면 실제로 연결할 수 있습니다.</p>:<p>운동과 걸음수에 같은 키를 사용합니다. 기존 키가 있으면 다시 만들 필요가 없습니다.</p>}
+      {!demo&&status?.publicDemo&&<p style={{color:'#765923',background:'#fff8e7',padding:12,borderRadius:10}}>공용 데모에서도 실제 연동을 시연할 수 있습니다. 전송한 걸음수는 현재 데모 계정에 저장되어 같은 계정 사용자도 볼 수 있습니다. 새 키를 발급하면 이 계정의 이전 연결 키는 해제됩니다. 시연이 끝나면 ‘연결 해제’를 눌러 주세요.</p>}
       <button style={button} disabled={demo||busy||status?.mode!=='live'} onClick={()=>void act('POST')}>{status?.linked&&!demo?'새 연결 키 발급 · 기존 키 교체':'연결 키 만들기'}</button>
       <button style={button} disabled={demo||busy||!status?.linked} onClick={()=>void act('DELETE')}>연결 해제</button>
       {!demo&&token&&<label style={{display:'block',marginTop:16}}>개인 연결 키 · 공유하지 마세요<textarea readOnly value={token} style={{display:'block',width:'100%',padding:12,wordBreak:'break-all'}}/></label>}
@@ -72,7 +73,7 @@ export default function WatchLink() {
         <li>건강 데이터 접근을 허용하고, 오늘 걸음수를 기록한 본인의 Apple Watch 또는 iPhone 하나를 선택하세요.</li>
         <li>전송 후 그룹 플래너에서 오늘 걸음수가 반영됐는지 확인하세요.</li>
       </ol>
-      {demo&&<p>설치 링크는 열어볼 수 있지만, 이 데모 화면에서는 연결 키 발급이나 실제 기록 전송을 제공하지 않습니다.</p>}
+      {demo&&<p>설치 링크는 열어볼 수 있지만, 이 미리보기 화면에서는 키를 발급하지 않습니다. 공용 데모 계정도 실제 연결 설정에서는 키 발급과 기록 전송이 가능합니다.</p>}
     </section>
     <section style={card}>
       <h2 style={{fontSize:20,fontWeight:700}}>3. 언제 기록되나요?</h2>
