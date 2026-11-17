@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { ruleReport, type ReportFacts, type ReportWriting } from "./group-report";
 
-export const REPORT_VERSION = "report-v4.2-rotating-casual";
-export const EDITORIAL_MIN_LENGTH = 250;
-export const EDITORIAL_MAX_LENGTH = 400;
+export const REPORT_VERSION = "report-v4.3-rotating-casual";
+// Aim for 250–400 characters, allowing natural variation without padding prose.
+export const EDITORIAL_MIN_LENGTH = 180;
+export const EDITORIAL_MAX_LENGTH = 500;
 export const REPORT_MODEL = () => process.env.OPENAI_REPORT_MODEL || "gpt-5.4-mini";
-type ReportFailure = "auth" | "permission" | "credit" | "rate" | "model" | "request" | "timeout" | "incomplete" | "format" | "length" | "members" | "repeated";
+type ReportFailure = "auth" | "permission" | "credit" | "rate" | "model" | "request" | "timeout" | "incomplete" | "format" | "length" | "members" | "repeated" | "characters" | "structure" | "parse";
 class ReportGenerationError extends Error {
   constructor(readonly kind: ReportFailure) { super(`Report generation: ${kind}`); }
 }
@@ -23,6 +24,9 @@ export function reportFailureNotice(error: unknown): string {
     length: "생성된 AI 해설의 분량이 리포트 기준을 충족하지 못했습니다.",
     members: "AI 해설에서 일부 멤버가 누락되거나 중복되어 결과를 사용하지 않았습니다.",
     repeated: "AI 해설의 제목이나 문단이 멤버 사이에 반복되어 결과를 사용하지 않았습니다.",
+    characters: "AI 해설에 검증되지 않은 숫자나 문장에 맞지 않는 기호가 포함되어 결과를 사용하지 않았습니다.",
+    structure: "AI 해설의 항목 구성이 올바르지 않아 결과를 사용하지 않았습니다.",
+    parse: "AI 해설을 정상적으로 읽을 수 없어 결과를 사용하지 않았습니다.",
   };
   // Never include provider response bodies, prompts, key values, or raw error messages.
   const timeout = error && typeof error === "object" && "name" in error && (error.name === "TimeoutError" || error.name === "AbortError");
@@ -59,18 +63,20 @@ export function reportModelInput(facts: ReportFacts) {
   return { ...facts, people: facts.people.map(({ avatar: _avatar, ...person }) => person) };
 }
 export const EDITORIAL_PATTERN = '^[^0-9０-９{}\\[\\]"`]*$';
-const string = { type: "string", minLength: 1, pattern: EDITORIAL_PATTERN };
-const heading = { ...string, maxLength: 100 };
+// Constrain the structure during decoding; validate prose after generation.
+// Hard character minima can make a finished sentence spill into structural text.
+const string = { type: "string" };
+const heading = string;
 const object = (properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 export function reportJsonSchema(facts: ReportFacts) {
   return object({
     headline: heading,
     cards: object(Object.fromEntries(facts.people.map(person => [person.id, object({
-        title: { ...string, maxLength: 28 },
-        comment: { ...string, minLength: EDITORIAL_MIN_LENGTH, maxLength: EDITORIAL_MAX_LENGTH },
+        title: string,
+        comment: string,
       })]))),
     patternTitle: heading,
-    next: object({ title: heading, body: { ...string, maxLength: 400 } }),
+    next: object({ title: heading, body: string }),
   });
 }
 const editorialText = z.string().trim().min(1).regex(new RegExp(EDITORIAL_PATTERN, "u"));
@@ -124,7 +130,11 @@ export function reportEditorialInput(facts: ReportFacts, base = ruleReport(facts
 
 export function composeReportEditorial(value: unknown, facts: ReportFacts, base = ruleReport(facts)): ReportWriting {
   const parsed = editorialSchema.safeParse(value);
-  if (!parsed.success) throw new ReportGenerationError(parsed.error.issues.some(issue => issue.code === "too_small" || issue.code === "too_big") ? "length" : "format");
+  if (!parsed.success) {
+    const issues = parsed.error.issues;
+    throw new ReportGenerationError(issues.some(issue => issue.code === "too_small" || issue.code === "too_big") ? "length"
+      : issues.some(issue => issue.code === "invalid_string") ? "characters" : "structure");
+  }
   const draft = parsed.data;
   if (Object.keys(draft.cards).length !== base.cards.length || base.cards.some(card => !Object.hasOwn(draft.cards, card.memberId))) throw new ReportGenerationError("members");
   const normalized = (text: string) => text.normalize("NFKC").replace(/[\p{P}\p{Z}\s]/gu, "");
@@ -178,7 +188,9 @@ export async function generateReportWriting(facts: ReportFacts, apiKey: string):
   const body = await response.json() as { status?: string; output?: { type: string; content?: { type: string; text?: string }[] }[] };
   if (body.status !== "completed") throw new ReportGenerationError("incomplete");
   const text = (body.output ?? []).filter(item => item.type === "message").flatMap(item => item.content ?? []).filter(item => item.type === "output_text").map(item => item.text ?? "").join("");
-  try { return composeReportEditorial(JSON.parse(text), facts, base); }
+  let draft: unknown;
+  try { draft = JSON.parse(text); } catch { throw new ReportGenerationError("parse"); }
+  try { return composeReportEditorial(draft, facts, base); }
   catch (error) { throw error instanceof ReportGenerationError ? error : new ReportGenerationError("format"); }
 }
 

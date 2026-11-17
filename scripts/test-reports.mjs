@@ -50,9 +50,8 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     assert.deepEqual(schema.cards.required, f.people.map(p => p.id));
     assert.equal(schema.cards.additionalProperties, false);
     Object.values(schema.cards.properties).forEach(card => {
-      assert.equal(card.properties.comment.minLength, 250); assert.equal(card.properties.comment.maxLength, 400);
-      assert.ok(!new RegExp(card.properties.comment.pattern).test('문장 안의 {구조}'));
-      assert.ok(!new RegExp(card.properties.comment.pattern).test('문장 안의 [목록]'));
+      assert.equal(card.properties.comment.type, 'string');
+      assert.ok(!('minLength' in card.properties.comment), 'Validate prose length after decoding instead of forcing padding');
       assert.ok(!('evidenceIds' in card.properties), 'The model cannot assign or rewrite evidence');
     });
     assert.ok(!('summary' in schema) && !('pattern' in schema), 'Calculated summaries cannot be replaced by AI');
@@ -61,7 +60,7 @@ const context = createContext({ console, Date: FixedDate, Intl, URL, Request, Re
     if (fakeKind === 'repeated-title') writing.cards[secondId].title = writing.cards[firstId].title;
     if (fakeKind === 'format-fragment') writing.cards[firstId].comment += '}],';
     if (fakeKind === 'repeated-body') writing.cards[secondId].comment = writing.cards[firstId].comment;
-    if (fakeKind === 'too-long') writing.cards[firstId].comment = '가'.repeat(401);
+    if (fakeKind === 'too-long') writing.cards[firstId].comment = '가'.repeat(501);
     if (fakeKind === 'too-short') writing.cards[firstId].comment = '기록을 더 남겨 주세요.';
     return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(writing) }] }] });
   },
@@ -233,7 +232,7 @@ sql.prepare("UPDATE goals SET title = 'NEW-PRIVATE-TITLE' WHERE id = 'secret'").
 report = await run(); assert.equal(report.cached, true); assert.equal(calls, 1, 'Private edits must not change a public report cache');
 sql.prepare("UPDATE checkins SET amount=2 WHERE goal_id='public' AND date='2026-11-10'").run();
 report = await run(); assert.equal(report.cached, false); assert.equal(calls, 2, 'Public edits invalidate cached results');
-for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-member', /멤버/], ['invented-number', /검증/], ['repeated-title', /반복/], ['repeated-body', /반복/], ['format-fragment', /검증/], ['too-long', /분량/], ['too-short', /분량/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
+for (const [kind, expected] of [['failure', /요청 한도/], ['incomplete', /끝까지 생성/], ['wrong-member', /멤버/], ['invented-number', /검증/], ['repeated-title', /반복/], ['repeated-body', /반복/], ['format-fragment', /기호/], ['too-long', /분량/], ['too-short', /분량/], ['auth', /키 인증/], ['credit', /크레딧 또는 결제 한도/], ['permission', /호출 권한/], ['model', /모델을 사용할 수 없/], ['timeout', /대기 시간/]]) {
   fakeKind = kind; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts'); report = await run(); assert.equal(report.mode, 'rules'); assert.match(report.notice, expected);
   assert.ok(!JSON.stringify(report).includes('SECRET-PROVIDER-DETAIL'));
 }
