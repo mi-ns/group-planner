@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
-type Status = { mode:'preview'|'live'; reason?:string; publicDemo?:boolean; name?:string; linked:boolean; goalId?:string; expires?:string; goals:{id:string;title:string}[] };
+type Destination = {scope:'personal'|'shared';goalId:string};
+const destinationKey=(d?:Destination)=>d?d.scope+':'+d.goalId:'';
+type Status = { mode:'preview'|'live'; stepsDestination?:Destination; stepsOptions?: (Destination & {title:string})[]; reason?:string; publicDemo?:boolean; name?:string; linked:boolean; goalId?:string; expires?:string; goals:{id:string;title:string}[] };
 export default function WatchLink() {
   const [status,setStatus]=useState<Status|null>(null);
   const [preview,setPreview]=useState(false);
@@ -8,13 +10,14 @@ export default function WatchLink() {
   const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
   const [goalId,setGoalId]=useState('');
+  const [stepsKey,setStepsKey]=useState('');
   async function refresh() {
     const r=await fetch('/api/watch-link',{cache:'no-store'});
     if(!r.ok) throw Error('연결 상태를 불러오지 못했습니다.');
-    const s:Status=await r.json(); setStatus(s); setGoalId(s.goalId||'');
+    const s:Status=await r.json(); setStatus(s); setGoalId(s.goalId||'');setStepsKey(destinationKey(s.stepsDestination));
   }
   useEffect(()=>{let active=true;
-    fetch('/api/watch-link',{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();return r.json();}).then((s:Status)=>{if(active){setStatus(s);setGoalId(s.goalId||'');}}).catch(()=>{if(active)setMessage('상태를 불러오지 못했습니다. 새로고침해 주세요.');});
+    fetch('/api/watch-link',{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();return r.json();}).then((s:Status)=>{if(active){setStatus(s);setGoalId(s.goalId||'');setStepsKey(destinationKey(s.stepsDestination));}}).catch(()=>{if(active)setMessage('상태를 불러오지 못했습니다. 새로고침해 주세요.');});
     return()=>{active=false;};
   },[]);
   const demo=preview||status?.mode==='preview';
@@ -30,6 +33,18 @@ export default function WatchLink() {
       await refresh();
     }catch(e){setMessage(e instanceof Error?e.message:'처리하지 못했습니다.');}finally{setBusy(false);}
   }
+  async function saveSteps() {
+    if(demo||status?.mode!=='live')return;
+    const selected=status.stepsOptions?.find(d=>destinationKey(d)===stepsKey);
+    if(!selected)return;
+    setBusy(true);setMessage('');
+    try {
+      const r=await fetch('/api/watch-link',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'steps',scope:selected.scope,goalId:selected.goalId})});
+      const data=await r.json();if(!r.ok)throw Error(data.error||'저장하지 못했습니다.');
+      await refresh();setMessage('걸음수 저장 위치를 변경했습니다. 기존 단축어와 연결 키를 그대로 사용하세요. 변경 후 전송부터 선택한 목표에 반영됩니다.');
+    }catch(e){setMessage(e instanceof Error?e.message:'저장하지 못했습니다.');}finally{setBusy(false);}
+  }
+  const currentSteps=status?.stepsOptions?.find(d=>destinationKey(d)===destinationKey(status.stepsDestination));
   const card={background:'#fff',border:'1px solid #e2e8f0',borderRadius:20,padding:24,marginTop:18};
   const button={padding:'10px 15px',border:'1px solid #cbd5e1',borderRadius:10,marginRight:8,marginTop:8};
   return <main style={{maxWidth:760,margin:'32px auto',padding:'0 20px 48px',lineHeight:1.75,color:'#17243b'}}>
@@ -54,8 +69,15 @@ export default function WatchLink() {
       <p>기존 ‘운동’ 목표가 본인의 ‘회’ 단위 개인 목표라면 선택할 수 있습니다. 공통 목표와 km·분 단위 목표는 현재 지원하지 않습니다. 처음 연결하면 기본 운동 목표를 만듭니다.</p>
       <button style={button} disabled={demo||busy||!status?.linked||!goalId||goalId===status.goalId} onClick={()=>void act('PATCH')}>운동 목표 연결 저장</button>
       <hr style={{margin:'20px 0',borderColor:'#e2e8f0'}}/>
-      <strong>걸음수 · 하루 7,000보</strong>
-      <p>기본적으로 첫 실제 전송 때 비공개 개인 목표가 생성됩니다. 데모방 민서의 걸음수는 본인 동의로 공동 목표에 공개한 연동 사례입니다. 오늘 누적값으로 갱신하며 같은 값을 다시 더하지 않습니다. 예를 들어 3,000보 다음에 4,500보를 보내면 4,500보로 표시됩니다. 이 숫자는 설명용 예시입니다.</p>
+      <label htmlFor="steps-goal"><strong>걸음수 저장 위치</strong></label>
+      <p>{demo?'개인 목표 또는 참여 중인 공동 목표를 선택하는 화면입니다.':currentSteps?`현재 저장 위치: ${currentSteps.scope==='shared'?'공동 목표':'개인 목표'} · ${currentSteps.title} → ${status?.name}의 기록`:'연결할 목표를 확인해 주세요. 삭제되거나 참여가 해제된 목표라면 다시 선택해야 합니다.'}</p>
+      <select id="steps-goal" disabled={demo||status?.mode!=='live'||busy} value={demo?'':stepsKey} onChange={e=>setStepsKey(e.target.value)} style={{display:'block',width:'100%',padding:12,border:'1px solid #cbd5e1',borderRadius:10,marginTop:8}}>
+        <option value="">걸음수를 반영할 목표 선택</option>
+        {!demo&&status?.stepsOptions?.map(g=><option key={destinationKey(g)} value={destinationKey(g)}>{g.scope==='shared'?'공동 목표':'개인 목표'} · {g.title}</option>)}
+      </select>
+      <button style={button} disabled={demo||busy||status?.mode!=='live'||!stepsKey||stepsKey===destinationKey(status?.stepsDestination)} onClick={()=>void saveSteps()}>걸음수 저장 위치 변경</button>
+      <p>매일 반복하는 ‘보’ 단위 개인 목표와 참여 중인 공동 목표를 선택할 수 있습니다. 공동 목표에서도 현재 계정의 기록만 갱신합니다. 데모방의 기본 저장 위치는 공동 목표 ‘하루 7,000보’입니다.</p>
+      <p>기존 단축어와 연결 키는 그대로 사용합니다. 저장 위치 변경은 다음 전송부터 적용되며 이전 기록은 이동하지 않습니다. 오늘 누적값을 갱신하므로 3,000보 다음에 4,500보를 보내면 4,500보로 표시됩니다.</p>
     </section>
     <section style={card}>
       <h2 style={{fontSize:20,fontWeight:700}}>2. 내 아이폰 연결</h2>
@@ -87,3 +109,4 @@ export default function WatchLink() {
     </section>
   </main>;
 }
+

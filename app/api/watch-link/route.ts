@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { env } from '@/lib/runtime';
 import { getMemberSession, sameOrigin } from '@/app/member-auth';
+import { stepsDestination, stepsOptions, personalStepsId } from '@/lib/steps-destination';
 export const dynamic = 'force-dynamic';
 const db = env.DB;
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -49,12 +50,14 @@ export async function GET() {
   const m = await getMemberSession();
   if (!m) return json({mode:'preview',reason:'로그인 전 미리보기',linked:false,goals:[]});
   const group = await db.prepare('SELECT invite_code, owner_id FROM groups WHERE id=?').bind(m.groupId).first<{invite_code:string;owner_id:string}>();
-  const member = await db.prepare('SELECT blocked_at FROM members WHERE group_id=? AND user_id=?').bind(m.groupId,m.userId).first<{blocked_at:string|null}>();
+  const member = await db.prepare('SELECT blocked_at FROM members WHERE group_id=? AND user_id=? AND kicked_at IS NULL').bind(m.groupId,m.userId).first<{blocked_at:string|null}>();
   if (!group || !member || member.blocked_at)
     return json({mode:'preview',reason:'공용 데모 · 화면 미리보기',linked:false,goals:[]});
   const link = await db.prepare('SELECT goal_id AS goalId, expires_at AS expires FROM watch_links WHERE group_id=? AND user_id=? AND expires_at>?').bind(m.groupId,m.userId,new Date().toISOString()).first<{goalId:string;expires:string}>();
   const goals = await db.prepare("SELECT id,title FROM goals WHERE group_id=? AND user_id=? AND unit='회' AND deleted_at IS NULL ORDER BY created_at").bind(m.groupId,m.userId).all<{id:string;title:string}>();
-  return json({mode:'live',publicDemo:group.invite_code==='DEMOABCD',name:m.name,linked:!!link,goalId:link?.goalId,expires:link?.expires,goals:goals.results});
+  const destination=await stepsDestination(m.groupId,m.userId);
+  const destinations=await stepsOptions(m.groupId,m.userId);
+  return json({stepsDestination:destination,stepsOptions:destinations,mode:'live',publicDemo:group.invite_code==='DEMOABCD',name:m.name,linked:!!link,goalId:link?.goalId,expires:link?.expires,goals:goals.results});
 }
 export async function PATCH(req: Request) {
   if (!await sameOrigin(req)) return json({error:'잘못된 출처입니다.'},403);
@@ -62,8 +65,23 @@ export async function PATCH(req: Request) {
   if (!m) return json({error:'로그인이 필요합니다.'},401);
   const group = await db.prepare('SELECT invite_code,owner_id FROM groups WHERE id=?').bind(m.groupId).first<{invite_code:string;owner_id:string}>();
   if (!group) return json({error:'모임을 찾을 수 없습니다.'},403);
-  let body: {goalId?:unknown};
+  let body: {goalId?:unknown;kind?:unknown;scope?:unknown};
   try { body=await req.json(); } catch { return json({error:'잘못된 요청입니다.'},400); }
+  if(body?.kind==='steps') {
+    if(typeof body.goalId!=='string'||(body.scope!=='personal'&&body.scope!=='shared'))return json({error:'걸음수를 반영할 목표를 선택하세요.'},400);
+    const member=await db.prepare('SELECT user_id FROM members WHERE group_id=? AND user_id=? AND blocked_at IS NULL AND kicked_at IS NULL').bind(m.groupId,m.userId).first();
+    if(!member)return json({error:'현재 참여 중인 계정만 설정할 수 있습니다.'},403);
+    const options=await stepsOptions(m.groupId,m.userId);
+    if(!options.some(g=>g.goalId===body.goalId&&g.scope===body.scope))return json({error:'본인의 개인 목표 또는 참여 중인 공동 걸음수 목표만 선택할 수 있습니다.'},400);
+    const now=new Date().toISOString();
+    const statements=[];
+    if(body.scope==='personal'&&body.goalId===personalStepsId(m.groupId,m.userId)) {
+      statements.push(db.prepare("INSERT INTO goals(id,group_id,user_id,title,period,target,target_value,unit,visibility,created_at) VALUES(?,?,?,'하루 7,000보','daily',7000,7000,'보','private',?) ON CONFLICT(id) DO UPDATE SET deleted_at=NULL").bind(body.goalId,m.groupId,m.userId,now));
+    }
+    statements.push(db.prepare('INSERT INTO steps_destinations(group_id,user_id,scope,goal_id) VALUES(?,?,?,?) ON CONFLICT(group_id,user_id) DO UPDATE SET scope=excluded.scope,goal_id=excluded.goal_id').bind(m.groupId,m.userId,body.scope,body.goalId));
+    await db.batch(statements);
+    return json({ok:true});
+  }
   if (!body || typeof body.goalId!=='string') return json({error:'운동 목표를 선택하세요.'},400);
   const goal = await db.prepare("SELECT g.id FROM goals g JOIN members m ON m.group_id=g.group_id AND m.user_id=g.user_id WHERE g.id=? AND g.group_id=? AND g.user_id=? AND g.unit='회' AND g.deleted_at IS NULL AND m.blocked_at IS NULL AND m.kicked_at IS NULL").bind(body.goalId,m.groupId,m.userId).first<{id:string}>();
   if (!goal) return json({error:'본인의 회 단위 개인 목표만 연결할 수 있습니다.'},400);
@@ -71,3 +89,4 @@ export async function PATCH(req: Request) {
   if (!result.meta.changes) return json({error:'먼저 유효한 연결 키를 만드세요.'},409);
   return json({ok:true});
 }
+
