@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { put } from '@vercel/blob';
+import { secureShowcaseAccess } from './retire-showcase-access.mjs';
 const input = process.argv[2];
 const photoDirectory = process.argv[3];
 if (!input) throw new Error('Usage: npm run db:import -- /path/backup.db [photo-directory] (or backup.json)');
@@ -44,6 +45,13 @@ try {
     const type = key.endsWith('.png') ? 'image/png' : /\.jpe?g$/.test(key) ? 'image/jpeg' : 'image/webp';
     await put(key, await readFile(file), { access: 'private', addRandomSuffix: false, allowOverwrite: true, contentType: type });
   }
-  await target.batch(statements, 'write');
+  const tx = await target.transaction('write');
+  try {
+    if (statements.length) await tx.batch(statements);
+    await secureShowcaseAccess(tx);
+    await tx.commit();
+  } finally {
+    tx.close();
+  }
   console.log(`Imported ${statements.length} rows and ${keys.length} photos. Members must sign in again; old sessions are not transferred.`);
 } finally { source?.close(); target.close(); }

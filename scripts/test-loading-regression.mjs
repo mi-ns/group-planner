@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { SourceTextModule, SyntheticModule, createContext } from 'node:vm';
-import { createHash, webcrypto } from 'node:crypto';
+import { createHash, randomInt, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
 import ts from 'typescript';
 import * as zod from 'zod';
@@ -33,9 +33,11 @@ const db = {
     catch (error) { sql.exec('ROLLBACK'); throw error; }
   },
 };
+const privateTestPin = () => String(randomInt(10_000_000, 100_000_000));
+const testPins = new Map(['민서', '지우', '하린'].map(name => [name, privateTestPin()]));
 const context = createContext({
   console, crypto: webcrypto, TextEncoder, Uint8Array, Date, Intl, URL, Request, Response, Headers, File,
-  process: { env: { DEMO_ADMIN_PIN: '987654' } },
+  process: { env: { DEMO_ADMIN_PIN: testPins.get('민서') } },
 });
 const modules = new Map();
 function synthetic(name, exports) {
@@ -75,7 +77,7 @@ async function linkDependency(specifier, parent) {
     return modules.get(specifier) ?? synthetic(specifier, exports);
   }
   let file = specifier.startsWith('@/') ? resolve(root, specifier.slice(2)) : resolve(dirname(parent.identifier), specifier);
-  if (!file.endsWith('.ts')) file += '.ts';
+  if (!/\.(?:ts|mjs)$/.test(file)) file += '.ts';
   return load(file);
 }
 async function api(path, source) {
@@ -134,6 +136,16 @@ softExitVisit.reenterFromHome();
 assert.notEqual((await demoDocument(softExitStorage)).tab, softExitVisit.tab, 'Actual home CTA must not hand off the previous demo');
 console.log('PASS: new browser documents, copied opener storage, reloads and same-tab calendar navigation');
 
+// Model a previous release with synthetic retired credentials in the in-memory VM.
+const sourceGroup = 'course-demo-20261006';
+const oldInvite = 'QAFIXOLD';
+const retiredPin = String(randomInt(10_000_000_000, 100_000_000_000));
+const originalShowcase = await api('lib/retired-showcase.ts');
+const retiredInviteMatches = code => code === oldInvite;
+const retiredPinMatches = (groupId, pin) => groupId === sourceGroup && pin === retiredPin;
+synthetic('@/lib/retired-showcase', {
+  ...originalShowcase, isRetiredShowcaseInvite: retiredInviteMatches, isRetiredShowcasePin: retiredPinMatches,
+});
 const member = await api('app/api/member/route.ts');
 const board = await api('app/api/board/route.ts');
 const watch = await api('app/api/watch-link/route.ts');
@@ -157,9 +169,11 @@ const post = (path, body, extra = {}) => sessionRequest(path, {
 });
 const getBoard = (params = '') => board.GET(new Request(base + '/api/board' + params));
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-const sourceGroup = 'course-demo-20261006';
-async function join(nickname, pin = '2026') {
-  const r = await member.POST(post('/api/member', { action: 'join', code: 'DEMOABCD', nickname, pin }));
+const demoGroupModule = await api('app/demo-group.ts');
+await demoGroupModule.ensureDemoGroup();
+const currentInvite = () => sql.prepare('SELECT invite_code FROM groups WHERE id=?').get(sourceGroup).invite_code;
+async function join(nickname, code = currentInvite()) {
+  const r = await member.POST(post('/api/member', { action: 'join', code, nickname, pin: testPins.get(nickname) }));
   assert.equal(r.status, 200); const data = await r.json(); assert.ok(data.token); return data;
 }
 function snapshot() {
@@ -170,8 +184,20 @@ function snapshot() {
 assert.equal((await getBoard()).status, 401);
 assert.equal((await (await watch.GET()).json()).mode, 'preview');
 assert.equal((await watch.POST(post('/api/watch-link', {}))).status, 401);
+assert.ok(/^[A-Z2-9]{8,10}$/.test(currentInvite()));
+const unclaimed = sql.prepare(`SELECT c.pin_hash FROM member_credentials c JOIN groups g ON g.id=c.group_id
+  WHERE c.group_id=? AND c.user_id<>g.owner_id`).all(sourceGroup);
+assert.equal(unclaimed.length, 4);
+assert.ok(unclaimed.every(row => !/^(?:showcase-v1:)?[0-9a-f]{64}$/.test(row.pin_hash)), 'Seed members must require a private PIN reset');
+await join('민서');
+const ownerActions = await api('app/api/group-owner/route.ts');
+for (const nickname of ['지우', '하린']) {
+  const userId = sql.prepare('SELECT user_id FROM members WHERE group_id=? AND name=?').get(sourceGroup, nickname).user_id;
+  const response = await ownerActions.POST(post('/api/group-owner', { action: 'resetPin', userId, newPin: testPins.get(nickname) }));
+  assert.equal(response.status, 200);
+}
 await join('지우');
-const wrongPin = await member.POST(post('/api/member', { action: 'join', code: 'DEMOABCD', nickname: '지우', pin: '1111' }));
+const wrongPin = await member.POST(post('/api/member', { action: 'join', code: currentInvite(), nickname: '지우', pin: testPins.get('지우') + '9' }));
 assert.equal(wrongPin.status, 401);
 await join('지우');
 assert.equal((await getBoard('?groupId=another-group')).status, 403);
@@ -185,7 +211,7 @@ try {
 } catch { /* Baseline comparison is optional after the change has been committed. */ }
 let oldCount, newCount;
 for (const who of ['지우', '민서', '하린']) {
-  await join(who, who === '민서' ? '987654' : '2026');
+  await join(who);
   for (const params of ['', '?month=2026-09', '?history=all']) {
     sql.prepare('UPDATE members SET avatar=? WHERE group_id=? AND user_id=?').run('snoopy', sourceGroup, sourceGroup + '-member-0');
     let expected;
@@ -253,7 +279,7 @@ const sourceFeed = (await (await posts.GET(new Request(base + '/api/posts'))).js
 const sourceState = sourceSnapshot();
 
 // A regular room, personal goal, decimal record, and soft deletion still work.
-const created = await member.POST(post('/api/member', { action: 'create', groupName: 'Regression only', nickname: 'Tester', pin: '5678' }));
+const created = await member.POST(post('/api/member', { action: 'create', groupName: 'Regression only', nickname: 'Tester', pin: privateTestPin() }));
 assert.equal(created.status, 200);
 const regular = (await created.json()).member;
 const demoApi = await api('app/demo/api/[...path]/route.ts');
@@ -651,7 +677,7 @@ await join('지우');
 assert.equal((await (await watch.GET()).json()).mode, 'live');
 assert.equal((await watch.POST(post('/api/watch-link', {}))).status, 200);
 assert.equal((await (await watch.GET()).json()).linked, true);
-await join('민서', '987654');
+await join('민서');
 r = await watch.POST(post('/api/watch-link', {}));
 assert.equal(r.status, 200);
 const key = (await r.json()).token;
@@ -668,7 +694,7 @@ assert.ok(ownerBoard.goals.some(g => g.title === '하루 7,000보'));
 assert.ok(ownerBoard.checkins.some(c => c.amount === 4500));
 console.log('PASS: anonymous watch preview, demo member and admin watch connections, workout deduplication, cumulative steps and stale-sample handling');
 
-// Sign-in retains the old seed repair path and never restores deleted examples.
+// Signing in after initialization must preserve the owner's changes.
 sql.prepare('UPDATE shared_goals SET deleted_at=? WHERE id=?').run('2026-11-16', sourceGroup + '-extras-stretch');
 sql.prepare('UPDATE posts SET body=? WHERE id=?').run('사용자가 수정한 게시물', sourceGroup + '-post-0');
 await join('지우');
@@ -676,4 +702,56 @@ assert.equal(sql.prepare('SELECT deleted_at FROM shared_goals WHERE id=?').get(s
 assert.equal(sql.prepare('SELECT body FROM posts WHERE id=?').get(sourceGroup + '-post-0').body, '사용자가 수정한 게시물');
 assert.equal((await getBoard()).status, 200);
 console.log('PASS: demo initialization remains available; edited posts and deleted goals stay unchanged');
+// Build an existing installation using synthetic credentials, then run the real cutover.
+const memberAuth = await api('app/member-auth.ts');
+sql.prepare('UPDATE groups SET invite_code=? WHERE id=?').run(oldInvite, sourceGroup);
+for (const [index, nickname] of ['민서', '지우'].entries()) {
+  const user = sourceGroup + '-member-' + index;
+  const salt = sql.prepare('SELECT pin_salt FROM member_credentials WHERE group_id=? AND user_id=?').get(sourceGroup, user).pin_salt;
+  const hash = await memberAuth.hashPin(testPins.get(nickname), salt);
+  sql.prepare('UPDATE member_credentials SET pin_hash=? WHERE group_id=? AND user_id=?').run(hash, sourceGroup, user);
+}
+function executeLocal(query) {
+  const statement = sql.prepare(query.sql), args = query.args ?? [];
+  if (statement.columns().length) return { rows: statement.all(...args), rowsAffected: 0 };
+  return { rows: [], rowsAffected: Number(statement.run(...args).changes) };
+}
+const { secureShowcaseAccess } = await import('./retire-showcase-access.mjs');
+sql.exec('BEGIN');
+try {
+  await secureShowcaseAccess({ execute: executeLocal, batch: queries => queries.map(executeLocal) }, {
+    retiredInviteMatches, retiredPinMatches, retiredPin, adminPin: testPins.get('민서'),
+  });
+  sql.exec('COMMIT');
+} catch (error) {
+  sql.exec('ROLLBACK');
+  throw error;
+}
+assert.ok(currentInvite() !== oldInvite && /^[A-Z2-9]{8,10}$/.test(currentInvite()));
+const signup = (code, nickname, pin) => member.POST(post('/api/member', { action: 'join', code, nickname, pin }));
+const accounts = () => sql.prepare('SELECT COUNT(*) AS n FROM members WHERE group_id=?').get(sourceGroup).n;
+const beforeCutoverJoin = accounts();
+assert.equal((await signup(currentInvite(), '초대테스트', retiredPin)).status, 400);
+assert.equal(accounts(), beforeCutoverJoin);
+await join('민서');
+assert.equal((await ownerActions.POST(post('/api/group-owner', {
+  action: 'resetPin', userId: sourceGroup + '-member-1', newPin: retiredPin,
+}))).status, 400);
+assert.equal((await signup(oldInvite, '초대테스트', privateTestPin())).status, 403);
+assert.equal(accounts(), beforeCutoverJoin);
+assert.equal((await join('민서', oldInvite)).member.userId, sourceGroup + '-member-0');
+assert.equal((await join('지우', oldInvite)).member.userId, sourceGroup + '-member-1');
+const changedPin = String(randomInt(100_000_000, 1_000_000_000));
+assert.equal((await member.POST(post('/api/member', {
+  action: 'changePin', currentPin: testPins.get('지우'), newPin: changedPin,
+}))).status, 200);
+testPins.set('지우', changedPin);
+await join('지우');
+assert.equal((await signup(currentInvite(), '초대테스트', privateTestPin())).status, 200);
+assert.equal(accounts(), beforeCutoverJoin + 1);
+await join('민서');
+assert.equal((await ownerActions.POST(post('/api/group-owner', { action: 'rotateCode' }))).status, 200);
+assert.equal((await signup(oldInvite, '민서', testPins.get('민서'))).status, 404);
+await join('민서');
+console.log('PASS: migrated group recovery with private PINs, new invitations, and expiry of the retired invitation after owner rotation');
 sql.close();

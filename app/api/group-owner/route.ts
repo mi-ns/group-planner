@@ -1,4 +1,5 @@
 import { env } from "@/lib/runtime";
+import { isRetiredShowcasePin, newGroupInviteCode, showcaseVerifier } from "@/lib/retired-showcase";
 import { getMemberSession, sameOrigin, hashPin, newSalt } from "@/app/member-auth";
 export const dynamic = "force-dynamic";
 const DB = env.DB!;
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
       return json({ok: true});
     }
     if (body.action === "rotateCode") {
-      const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
+      const code = newGroupInviteCode();
       const result = await DB.prepare("UPDATE groups SET invite_code = ? WHERE id = ? AND owner_id = ?").bind(code, user.groupId, user.userId).run();
       if (!result.meta.changes) return json({error: "방장 권한이 변경되었습니다."}, 409);
       return json({ok: true, inviteCode: code});
@@ -42,9 +43,10 @@ export async function POST(request: Request) {
     if (body.action === "resetPin") {
       const pin = typeof body.newPin === "string" ? body.newPin : "";
       if (!/^\d{4,12}$/.test(pin)) return json({error: "새 PIN은 숫자 4~12자리로 입력해 주세요."}, 400);
+      if (isRetiredShowcasePin(user.groupId, pin)) return json({error: "과거 공개된 시연 PIN은 사용할 수 없습니다. 다른 PIN을 설정해 주세요."}, 400);
       const salt = newSalt();
       const results = await DB.batch([
-        DB.prepare(`UPDATE member_credentials SET pin_salt = ?, pin_hash = ? WHERE group_id = ? AND user_id = ? AND ${ownerCheck} AND EXISTS (SELECT 1 FROM members WHERE group_id = ? AND user_id = ? AND kicked_at IS NULL)`).bind(salt, await hashPin(pin, salt), user.groupId, target, user.groupId, user.userId, user.groupId, target),
+        DB.prepare(`UPDATE member_credentials SET pin_salt = ?, pin_hash = ? WHERE group_id = ? AND user_id = ? AND ${ownerCheck} AND EXISTS (SELECT 1 FROM members WHERE group_id = ? AND user_id = ? AND kicked_at IS NULL)`).bind(salt, showcaseVerifier(user.groupId, target, await hashPin(pin, salt)), user.groupId, target, user.groupId, user.userId, user.groupId, target),
         DB.prepare("DELETE FROM sessions WHERE group_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM member_credentials WHERE group_id = ? AND user_id = ? AND pin_salt = ?)").bind(user.groupId, target, user.groupId, target, salt),
       ]);
       return results[0].meta.changes ? json({ok: true}) : json({error: "모임 상태가 변경되었습니다."}, 409);

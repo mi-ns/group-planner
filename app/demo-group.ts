@@ -1,14 +1,13 @@
 import { env, type D1PreparedStatement } from "@/lib/runtime";
 import { DEMO_SOURCE_GROUP, DEMO_INITIALIZING_TIMESTAMP as INITIALIZING, isDemoCopyGroup } from "@/lib/demo-copy-ids";
+import { configuredShowcaseOwnerPin, newGroupInviteCode, showcaseVerifier } from "@/lib/retired-showcase";
 import { ensureDemoCopy } from "@/lib/demo-copy";
 import { maintainDemoCopies } from "@/lib/demo-copy-lifecycle";
 import { getDemoCopyGroupId } from "@/lib/demo-visit";
 import { hashPin, newSalt, type MemberSession } from "./member-auth";
 
-export const DEMO_CODE = "DEMOABCD";
 const GROUP = DEMO_SOURCE_GROUP;
 const START = "2026-08-10T00:00:00.000Z";
-export { INITIALIZING as DEMO_INITIALIZING_TIMESTAMP };
 const PEOPLE = ["민서", "지우", "서연", "도윤", "하린"];
 const AVATARS = ["dog", "fox", "rabbit", "bear", "penguin"];
 const user = (i: number) => `${GROUP}-member-${i}`;
@@ -42,17 +41,17 @@ const DEMO_COMMENTS = ["오 ㅋㅋ 나도 저녁에 뛰러 가야겠다", "난 �
 export async function ensureDemoGroup() {
   const db = env.DB!;
   if (await db.prepare("SELECT 1 FROM groups WHERE id = ? AND created_at = ?").bind(GROUP, START).first()) { await refreshDemoActivityText(GROUP); await ensureDemoExtras(GROUP); return; }
-  const collision = await db.prepare("SELECT id FROM groups WHERE invite_code = ? AND id <> ?").bind(DEMO_CODE, GROUP).first();
-  if (collision) throw new Error("Demo invite code already exists");
-  await db.prepare("INSERT OR IGNORE INTO groups (id, name, invite_code, owner_id, deputy_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(GROUP, "함께 꾸준히 · 과제 시연", DEMO_CODE, user(0), user(1), INITIALIZING).run();
+  const ownerPin = configuredShowcaseOwnerPin();
+  if (!ownerPin) throw new Error("Set a private DEMO_ADMIN_PIN before creating the showcase owner.");
+  await db.prepare("INSERT INTO groups (id, name, invite_code, owner_id, deputy_id, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING")
+    .bind(GROUP, "함께 꾸준히 · 과제 시연", newGroupInviteCode(), user(0), user(1), INITIALIZING).run();
   for (let i = 0; i < PEOPLE.length; i++) {
     const salt = newSalt();
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO members (group_id, user_id, name, avatar, stamp_shapes, joined_at) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(GROUP, user(i), PEOPLE[i], AVATARS[i], JSON.stringify({ daily: "star", weekly: "heart", monthly: "moon" }), START),
       db.prepare("INSERT OR IGNORE INTO member_credentials (group_id, user_id, pin_salt, pin_hash) VALUES (?, ?, ?, ?)")
-        .bind(GROUP, user(i), salt, await hashPin(i === 0 ? demoAdminPin() : "2026", salt)),
+        .bind(GROUP, user(i), salt, i === 0 ? showcaseVerifier(GROUP, user(i), await hashPin(ownerPin, salt)) : "!requires-reset"),
     ]);
   }
   const definitions = [
@@ -134,7 +133,6 @@ export async function refreshDemoActivityText(groupId: string) {
 export async function ensureDemoExtras(groupId: string) {
   if (groupId !== GROUP) return;
   const db = env.DB!;
-  await updateDemoAdminPin();
   const marker = `${GROUP}-extras-stretch`;
   if (await db.prepare("SELECT 1 FROM shared_goals WHERE id = ?").bind(marker).first()) { await updateDemoExerciseParticipants(); return; }
   if (!await db.prepare("SELECT 1 FROM groups WHERE id = ? AND created_at = ?").bind(GROUP, START).first()) return;
@@ -179,23 +177,4 @@ async function updateDemoExerciseParticipants(initializingExtras = false) {
   statements.push(db.prepare("DELETE FROM shared_participants WHERE goal_id = ?").bind(cycling));
   statements.push(db.prepare("DELETE FROM shared_goals WHERE id = ? AND group_id = ?").bind(cycling, GROUP));
   await db.batch(statements);
-}
-
-// Replace only the administrator's original public demonstration credential.
-// A subsequent personal PIN change is preserved.
-async function updateDemoAdminPin() {
-  const db = env.DB!;
-  const credential = await db.prepare("SELECT pin_salt AS salt, pin_hash AS hash FROM member_credentials WHERE group_id = ? AND user_id = ?").bind(GROUP, user(0)).first<{salt: string; hash: string}>();
-  if (!credential || await hashPin("2026", credential.salt) !== credential.hash) return;
-  const salt = newSalt();
-  await db.batch([
-    db.prepare("UPDATE member_credentials SET pin_salt = ?, pin_hash = ?, failed_attempts = 0, locked_until = NULL WHERE group_id = ? AND user_id = ? AND pin_hash = ?").bind(salt, await hashPin(demoAdminPin(), salt), GROUP, user(0), credential.hash),
-    db.prepare("DELETE FROM sessions WHERE group_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM member_credentials WHERE group_id = ? AND user_id = ? AND pin_salt = ?)").bind(GROUP, user(0), GROUP, user(0), salt),
-  ]);
-}
-
-function demoAdminPin() {
-  const pin = process.env.DEMO_ADMIN_PIN;
-  if (!pin || !/^\d{4,12}$/.test(pin) || pin === "2026") throw new Error("Set DEMO_ADMIN_PIN to a private 4–12 digit PIN distinct from 2026");
-  return pin;
 }

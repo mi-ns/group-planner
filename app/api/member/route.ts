@@ -1,15 +1,39 @@
 import { env } from "@/lib/runtime";
 import { clearMemberSession, createMemberSession, getMemberSession, hashPin, newSalt, sameOrigin } from "@/app/member-auth";
-import { DEMO_CODE, DEMO_INITIALIZING_TIMESTAMP, ensureDemoGroup } from "@/app/demo-group";
+import {
+  configuredShowcaseOwnerPin, isRetiredShowcaseInvite, isRetiredShowcasePin, isShowcaseSeedMember,
+  matchesMemberVerifier, newGroupInviteCode, showcaseVerifier,
+} from "@/lib/retired-showcase";
 import { DEMO_SOURCE_GROUP, isDemoCopyGroup } from "@/lib/demo-copy-ids";
 
 export const dynamic = "force-dynamic";
 const DB = env.DB!;
+const retiredPinMessage = "과거 공개된 시연 PIN은 사용할 수 없습니다. 다른 PIN을 설정해 주세요.";
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 async function assignOwnerIfMissing(groupId: string, userId: string) {
   await DB.prepare("UPDATE groups SET owner_id = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM members m JOIN member_credentials c ON c.group_id = m.group_id AND c.user_id = m.user_id WHERE m.group_id = groups.id AND m.user_id = groups.owner_id AND m.kicked_at IS NULL)").bind(userId, groupId).run();
 }
 
+
+// The caller has verified the submitted retired PIN against the current salted
+// credential. Restrict the one-time repair to the active owner in the write too.
+async function recoverRetiredOwner(groupId: string, userId: string, previousHash: string) {
+  const privatePin = configuredShowcaseOwnerPin();
+  if (!privatePin) return false;
+  const salt = newSalt();
+  const verifier = showcaseVerifier(groupId, userId, await hashPin(privatePin, salt));
+  const [updated] = await DB.batch([
+    DB.prepare(`UPDATE member_credentials SET pin_salt=?, pin_hash=?, failed_attempts=0, locked_until=NULL
+      WHERE group_id=? AND user_id=? AND pin_hash=?
+      AND EXISTS (SELECT 1 FROM groups g JOIN members m ON m.group_id=g.id AND m.user_id=g.owner_id
+        WHERE g.id=? AND g.owner_id=? AND m.kicked_at IS NULL AND m.blocked_at IS NULL AND m.name NOT LIKE '방문자-%')`)
+      .bind(salt, verifier, groupId, userId, previousHash, groupId, userId),
+    DB.prepare(`DELETE FROM sessions WHERE group_id=? AND user_id=?
+      AND EXISTS (SELECT 1 FROM member_credentials WHERE group_id=? AND user_id=? AND pin_salt=?)`)
+      .bind(groupId, userId, groupId, userId, salt),
+  ]);
+  return Boolean(updated.meta.changes);
+}
 
 export async function GET() {
   const member = await getMemberSession();
@@ -27,11 +51,12 @@ export async function POST(request: Request) {
     const oldPin = typeof body.currentPin === "string" ? body.currentPin : "";
     const nextPin = typeof body.newPin === "string" ? body.newPin : "";
     if (!/^\d{4,12}$/.test(oldPin) || !/^\d{4,12}$/.test(nextPin) || nextPin === oldPin) return json({ error: "현재 PIN과 다른 숫자 4~12자리 PIN을 입력해 주세요." }, 400);
+    if (isRetiredShowcasePin(current.groupId, oldPin) || isRetiredShowcasePin(current.groupId, nextPin)) return json({ error: retiredPinMessage }, 400);
     const credential = await DB.prepare("SELECT pin_salt AS salt, pin_hash AS hash FROM member_credentials WHERE group_id = ? AND user_id = ?").bind(current.groupId, current.userId).first<{salt: string; hash: string}>();
-    if (!credential || await hashPin(oldPin, credential.salt) !== credential.hash) return json({ error: "현재 PIN이 맞지 않습니다." }, 403);
+    if (!credential || !matchesMemberVerifier(current.groupId, current.userId, credential.hash, await hashPin(oldPin, credential.salt))) return json({ error: "현재 PIN이 맞지 않습니다." }, 403);
     const salt = newSalt();
     const result = await DB.batch([
-      DB.prepare("UPDATE member_credentials SET pin_salt = ?, pin_hash = ? WHERE group_id = ? AND user_id = ? AND pin_hash = ?").bind(salt, await hashPin(nextPin, salt), current.groupId, current.userId, credential.hash),
+      DB.prepare("UPDATE member_credentials SET pin_salt = ?, pin_hash = ? WHERE group_id = ? AND user_id = ? AND pin_hash = ?").bind(salt, showcaseVerifier(current.groupId, current.userId, await hashPin(nextPin, salt)), current.groupId, current.userId, credential.hash),
       DB.prepare("DELETE FROM sessions WHERE group_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM member_credentials WHERE group_id = ? AND user_id = ? AND pin_salt = ?)").bind(current.groupId, current.userId, current.groupId, current.userId, salt),
     ]);
     if (!result[0].meta.changes) return json({ error: "PIN이 변경되었습니다. 다시 로그인해 주세요." }, 409);
@@ -60,6 +85,7 @@ export async function POST(request: Request) {
     const pin = typeof body.pin === "string" ? body.pin : "";
     if (!current || !current.name.startsWith("방문자-")) return json({ error: "이름을 변경할 수 없습니다." }, 403);
     if (!nickname || nickname.length > 20 || nickname.startsWith("방문자-") || !/^\d{4,12}$/.test(pin)) return json({ error: "이름(1~20자)과 숫자 PIN(4~12자리)을 확인해 주세요." }, 400);
+    if (current.groupId === DEMO_SOURCE_GROUP) return json({ error: "시연 모임에 참여하려면 새 초대 코드로 로그인해 주세요." }, 403);
     const taken = await DB.prepare("SELECT 1 FROM members WHERE group_id = ? AND name = ? COLLATE NOCASE AND user_id <> ?").bind(current.groupId, nickname, current.userId).first();
     if (taken) return json({ error: "이미 사용 중인 이름입니다." }, 409);
     const salt = newSalt();
@@ -80,7 +106,7 @@ export async function POST(request: Request) {
       if (!groupName || groupName.length > 40) return json({ error: "모임 이름은 1~40자로 입력해 주세요." }, 400);
       const groupId = crypto.randomUUID();
       const userId = crypto.randomUUID();
-      const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
+      const code = newGroupInviteCode();
       const salt = newSalt();
       await DB.batch([
         DB.prepare("INSERT INTO groups (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)").bind(groupId, groupName, code, userId, now),
@@ -93,23 +119,30 @@ export async function POST(request: Request) {
     if (action !== "join") return json({ error: "지원하지 않는 작업입니다." }, 400);
     const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
     if (!/^[A-Z2-9]{8,10}$/.test(code)) return json({ error: "초대 코드를 확인해 주세요." }, 400);
-    if (code === DEMO_CODE) {
-      const source = await DB.prepare("SELECT id, created_at AS createdAt FROM groups WHERE id = ? OR invite_code = ? ORDER BY (id = ?) DESC LIMIT 1")
-        .bind(DEMO_SOURCE_GROUP, code, DEMO_SOURCE_GROUP).first<{ id: string; createdAt: string }>();
-      if (!source || (source.id === DEMO_SOURCE_GROUP && source.createdAt === DEMO_INITIALIZING_TIMESTAMP)) {
-        await ensureDemoGroup();
-      }
+    const retiredCode = isRetiredShowcaseInvite(code);
+    let group = await DB.prepare("SELECT id FROM groups WHERE invite_code = ?").bind(code).first<{ id: string }>();
+    // An owner who only knows the retired invitation can still sign in with a
+    // private PIN. Rotating the replacement invitation ends this transition.
+    if (!group && retiredCode) {
+      group = await DB.prepare(`SELECT g.id FROM groups g JOIN retired_showcase_invites r
+        ON r.group_id = g.id AND r.replacement_code = g.invite_code WHERE g.id = ?`)
+        .bind(DEMO_SOURCE_GROUP).first<{ id: string }>();
     }
-    const group = await DB.prepare("SELECT id FROM groups WHERE invite_code = ?").bind(code).first<{ id: string }>();
     if (!group) return json({ error: "초대 코드를 확인해 주세요." }, 404);
     if (isDemoCopyGroup(group.id)) return json({ error: "데모 모임은 첫 화면에서 ‘데모 모임 열기’로 입장해 주세요.", demoUrl: "/demo" }, 403);
     const existing = await DB.prepare("SELECT m.user_id AS userId, m.name, c.pin_salt AS salt, c.pin_hash AS hash, c.failed_attempts AS attempts, c.locked_until AS lockedUntil, m.kicked_at AS kickedAt, m.blocked_at AS blockedAt FROM members m LEFT JOIN member_credentials c ON c.group_id = m.group_id AND c.user_id = m.user_id WHERE m.group_id = ? AND m.name = ? COLLATE NOCASE").bind(group.id, name).first<{ userId: string; name: string; salt: string | null; hash: string | null; attempts: number | null; lockedUntil: string | null; kickedAt: string | null; blockedAt: string | null }>();
+    const retiredLogin = retiredCode && group.id === DEMO_SOURCE_GROUP;
+    const retiredPin = isRetiredShowcasePin(group.id, pin);
+    if (retiredLogin && (!existing?.salt || !existing.hash || existing.kickedAt || existing.blockedAt || existing.name.startsWith("방문자-"))) {
+      return json({ error: "현재 초대 코드와 모임원 정보를 확인해 주세요." }, 403);
+    }
+    if (retiredPin && !existing?.hash) return json({ error: retiredPinMessage }, 400);
     if (existing) {
       if (existing.blockedAt) return json({ error: "이 모임에서 참여가 해제된 계정입니다." }, 403);
       if (!existing.salt || !existing.hash) {
         const salt = newSalt();
         const claimed = await DB.prepare("INSERT INTO member_credentials (group_id, user_id, pin_salt, pin_hash) VALUES (?, ?, ?, ?) ON CONFLICT(group_id, user_id) DO NOTHING")
-          .bind(group.id, existing.userId, salt, await hashPin(pin, salt)).run();
+          .bind(group.id, existing.userId, salt, showcaseVerifier(group.id, existing.userId, await hashPin(pin, salt))).run();
         if (!claimed.meta.changes) return json({ error: "이미 등록된 이름입니다. 설정한 PIN으로 다시 연결해 주세요." }, 409);
         await assignOwnerIfMissing(group.id, existing.userId);
         const token = await createMemberSession(group.id, existing.userId);
@@ -117,7 +150,12 @@ export async function POST(request: Request) {
       }
       if (existing.lockedUntil && existing.lockedUntil > now) return json({ error: "PIN 입력 횟수를 초과했습니다. 15분 뒤 다시 시도해 주세요." }, 429);
       const candidate = await hashPin(pin, existing.salt);
-      if (candidate !== existing.hash) {
+      const matches = matchesMemberVerifier(group.id, existing.userId, existing.hash, candidate);
+      if (retiredPin && matches && !existing.kickedAt && isShowcaseSeedMember(group.id, existing.userId)
+          && await recoverRetiredOwner(group.id, existing.userId, existing.hash)) {
+        return json({ error: retiredPinMessage }, 401);
+      }
+      if (retiredPin || !matches) {
         const attempts = (existing.attempts ?? 0) + 1;
         await DB.prepare("UPDATE member_credentials SET failed_attempts = ?, locked_until = ? WHERE group_id = ? AND user_id = ?")
           .bind(attempts >= 5 ? 0 : attempts, attempts >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null, group.id, existing.userId).run();
@@ -128,7 +166,7 @@ export async function POST(request: Request) {
         if (!restored.meta.changes) return json({ error: "모임은 최대 6명까지 참여할 수 있습니다." }, 409);
       }
       await DB.prepare("UPDATE member_credentials SET failed_attempts = 0, locked_until = NULL WHERE group_id = ? AND user_id = ?").bind(group.id, existing.userId).run();
-      await assignOwnerIfMissing(group.id, existing.userId);
+      if (!retiredLogin) await assignOwnerIfMissing(group.id, existing.userId);
       const token = await createMemberSession(group.id, existing.userId);
       return json({ member: { groupId: group.id, userId: existing.userId, name: existing.name }, token });
     }

@@ -264,7 +264,7 @@ const { DEMO_REPORT_QUOTA } = await api('lib/demo-copy-lifecycle.ts');
 for (const groupId of [publicA, publicB, ownerGroup]) {
   const isCopy = groupId !== ownerGroup;
   const userId = groupId + '-member';
-  sql.prepare('INSERT OR IGNORE INTO groups (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(groupId, 'quota fixture', isCopy ? 'copy:' + groupId : 'DEMOABCD', userId, new Date(now).toISOString());
+  sql.prepare('INSERT OR IGNORE INTO groups (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(groupId, 'quota fixture', isCopy ? 'copy:' + groupId : 'quota-fixture-only', userId, new Date(now).toISOString());
   insert('members', { group_id: groupId, user_id: userId, name: '지우', joined_at: '2026-01-01' });
   insert('goals', { id: groupId + '-goal', group_id: groupId, user_id: userId, title: '독서', period: 'daily', target: 1, unit: '회', visibility: 'group', created_at: '2026-01-01' });
   for (const date of ['2026-11-09', '2026-11-10', '2026-11-11']) insert('checkins', { goal_id: groupId + '-goal', date, amount: 1, created_at: date });

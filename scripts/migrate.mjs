@@ -1,6 +1,7 @@
 import { createClient } from '@libsql/client';
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { secureShowcaseAccess, showcaseCutoverMigration } from './retire-showcase-access.mjs';
 if (!process.env.TURSO_DATABASE_URL) throw new Error('Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in .env.local or Vercel.');
 const db = createClient({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN });
 try {
@@ -15,7 +16,20 @@ try {
       continue;
     }
     const statements = source.split('--> statement-breakpoint').map(sql => sql.trim()).filter(Boolean);
-    await db.batch([...statements, { sql: 'INSERT INTO _planner_migrations VALUES (?, ?, ?)', args: [name, checksum, new Date().toISOString()] }], 'write');
+    const record = { sql: 'INSERT INTO _planner_migrations VALUES (?, ?, ?)', args: [name, checksum, new Date().toISOString()] };
+    if (name === showcaseCutoverMigration) {
+      const tx = await db.transaction('write');
+      try {
+        await tx.batch(statements);
+        await secureShowcaseAccess(tx);
+        await tx.execute(record);
+        await tx.commit();
+      } finally {
+        tx.close();
+      }
+    } else {
+      await db.batch([...statements, record], 'write');
+    }
     console.log(`Applied ${name}`);
   }
   console.log('Database ready.');
