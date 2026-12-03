@@ -255,5 +255,33 @@ report = await run(); assert.equal(report.cached, true, 'Cached reports remain a
 session.name = '방문자-123'; sql.exec('DELETE FROM group_report_cache; DELETE FROM group_report_attempts');
 report = await run(); assert.equal(report.mode, 'rules'); assert.equal(calls, beforeLimit);
 console.log('PASS: concurrent request deduplication, persisted daily quota, cached access after quota, visitor budget isolation');
+// Independent public rooms share one daily AI allowance, while the manager's
+// original room still uses its own allowance and each room has its own cache.
+const publicA = 'demo-copy-' + 'a'.repeat(32);
+const publicB = 'demo-copy-' + 'b'.repeat(32);
+const ownerGroup = 'course-demo-20261006';
+const { DEMO_REPORT_QUOTA } = await api('lib/demo-copy-lifecycle.ts');
+for (const groupId of [publicA, publicB, ownerGroup]) {
+  const isCopy = groupId !== ownerGroup;
+  const userId = groupId + '-member';
+  sql.prepare('INSERT OR IGNORE INTO groups (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(groupId, 'quota fixture', isCopy ? 'copy:' + groupId : 'DEMOABCD', userId, new Date(now).toISOString());
+  insert('members', { group_id: groupId, user_id: userId, name: '지우', joined_at: '2026-01-01' });
+  insert('goals', { id: groupId + '-goal', group_id: groupId, user_id: userId, title: '독서', period: 'daily', target: 1, unit: '회', visibility: 'group', created_at: '2026-01-01' });
+  for (const date of ['2026-11-09', '2026-11-10', '2026-11-11']) insert('checkins', { goal_id: groupId + '-goal', date, amount: 1, created_at: date });
+}
+const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(now));
+for (let i = 0; i < 7; i++) insert('group_report_attempts', { id: 'prior-' + i, cache_key: 'prior-' + i, group_id: DEMO_REPORT_QUOTA, day: today, created_at: new Date(now).toISOString(), status: 'failed' });
+async function visitReport(groupId) {
+  session = { groupId, userId: groupId + '-member', name: '지우' };
+  return run({ groupId });
+}
+const beforePublic = calls;
+assert.equal((await visitReport(publicA)).mode, 'ai');
+assert.equal((await visitReport(publicB)).mode, 'rules');
+assert.equal(calls, beforePublic + 1, 'A fresh copy must not gain eight more paid requests');
+assert.equal((await visitReport(ownerGroup)).mode, 'ai');
+assert.equal((await visitReport(publicA)).cached, true);
+assert.equal(calls, beforePublic + 2, 'Manager quota stays separate and cached visits incur no cost');
+console.log('PASS: daily AI attempts shared across disposable copies, independent owner allowance, per-copy caches');
 console.log('All report tests passed (no live API calls).');
 

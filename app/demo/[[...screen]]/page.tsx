@@ -10,7 +10,7 @@ import { issueDemoRecordTicket } from "@/lib/demo-record-ticket";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "공용 데모 모임 | 그룹 플래너",
+  title: "데모 모임 | 그룹 플래너",
   description: "로그인 없이 데모 모임에서 공동 목표와 사람별 달성률을 확인하고 활동을 기록해 보세요.",
 };
 
@@ -25,8 +25,9 @@ export default async function DemoPage({ params }: { params: Promise<{ screen?: 
   if (!member) {
     return (
       <main className="board-redesign">
-        <h1>데모 모임을 열 수 없습니다</h1>
-        <p>잠시 후 다시 방문해 주세요.</p>
+        <h1>데모를 열려면 쿠키를 허용해 주세요</h1>
+        <p>이 브라우저의 쿠키로 내 데모 기록을 구분합니다. 쿠키를 허용한 뒤 다시 열어 주세요.</p>
+        <p><a href="/demo">내 데모 다시 열기</a></p>
         <a href="/">그룹 플래너 홈으로</a>
       </main>
     );

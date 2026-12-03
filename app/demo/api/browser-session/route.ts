@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     if (!canUseDemoBrowserSession(request)) return denied();
     at("demo.member");
     const member = await getPublicDemoMember();
-    if (!member) return Response.json({ error: "시연 계정을 사용할 수 없습니다." }, { status: 403, headers });
+    if (!member) return Response.json({ error: "데모 복사본을 찾을 수 없습니다. 쿠키를 허용하고 데모를 다시 열어 주세요." }, { status: 403, headers });
     at("browser.issue");
     const session = await issueDemoBrowserSession(request, member);
     if (!session) return denied();

@@ -28,33 +28,51 @@ function apiClient(origin, readHeaders, writeHeaders = {}) {
   };
 }
 
-// Node's fetch has no cookie jar. Keep only the disposable demo cookie in memory,
-// like a fresh browser with no personal account visiting and reloading /demo.
-async function openDemoPage(origin, storedCookie) {
-  const headers = storedCookie ? { Cookie: storedCookie } : {};
-  const options = { redirect: "error", signal: AbortSignal.timeout(15000) };
-  const page = await fetch(origin + "/demo", { ...options, headers });
-  assert.equal(page.status, 200);
-  assert.ok((await page.text()).includes("함께하는 목표"));
-  const response = await fetch(origin + "/demo/api/browser-session", {
-    ...options, headers: { ...headers, "X-Planner-Demo-Client": "1" },
-  });
-  assert.equal(response.status, 200);
-  const { proof, expiresAt } = await response.json();
-  assert.ok(typeof proof === "string" && proof.length > 0, "Expected a public demo session proof");
-  assert.ok(Number.isSafeInteger(expiresAt) && expiresAt > Date.now(), "Expected an unexpired public demo session");
-  const replacement = response.headers.getSetCookie()[0];
-  const cookie = replacement?.split(";")[0] ?? storedCookie;
-  assert.ok(cookie, "Expected a public demo session cookie");
-  if (replacement) {
-    assert.ok(/;\s*HttpOnly(?:;|$)/i.test(replacement), "Demo cookie must be HttpOnly");
-  }
-  return {
-    cookie,
-    api: apiClient(origin, { Cookie: cookie }, {
-      "X-Planner-Demo-Client": "1", "X-Planner-Demo-Proof": proof,
-    }),
+// Node fetch has no browser cookie jar. Follow only same-origin page redirects
+// and retain both the visit cookie and (when used) the short-lived proof cookie.
+async function openDemoPage(origin, jar, mode) {
+  const cookieHeader = () => [...jar].map(([key, value]) => `${key}=${value}`).join("; ");
+  const fetchWithCookies = async (url, headers = {}) => {
+    const response = await fetch(url, {
+      headers: { ...headers, Cookie: cookieHeader() }, redirect: "manual", signal: AbortSignal.timeout(30000),
+    });
+    for (const cookie of response.headers.getSetCookie()) {
+      const [pair] = cookie.split(";");
+      const index = pair.indexOf("=");
+      const name = pair.slice(0, index);
+      if (!/^planner_demo_(visit|browser)_local$/.test(name)) continue;
+      assert.match(cookie, /;\s*HttpOnly(?:;|$)/i);
+      jar.set(name, pair.slice(index + 1));
+    }
+    return response;
   };
+  let url = new URL("/demo", origin);
+  let page = await fetchWithCookies(url);
+  for (let redirects = 0; [301, 302, 303, 307, 308].includes(page.status); redirects++) {
+    assert.ok(redirects < 4, "Demo entry redirected too many times");
+    const location = page.headers.get("location");
+    assert.ok(location, "Demo entry redirect needs a Location header");
+    url = new URL(location, url);
+    assert.equal(url.origin, origin);
+    page = await fetchWithCookies(url);
+  }
+  assert.equal(page.status, 200);
+  assert.ok((await page.text()).includes("함께하는 목표"), "Expected a rendered copy dashboard");
+  assert.ok(jar.get("planner_demo_visit_local"), "Expected a visit cookie for the demo copy");
+  if (mode === "proof") {
+    const response = await fetchWithCookies(origin + "/demo/api/browser-session", { "X-Planner-Demo-Client": "1" });
+    assert.equal(response.status, 200);
+    const { proof, expiresAt } = await response.json();
+    assert.ok(typeof proof === "string" && proof.length > 0);
+    assert.ok(Number.isSafeInteger(expiresAt) && expiresAt > Date.now());
+    assert.ok(jar.get("planner_demo_browser_local"), "Expected a cookie bound to the demo proof");
+    return apiClient(origin, { Cookie: cookieHeader() }, {
+      "X-Planner-Demo-Client": "1", "X-Planner-Demo-Proof": proof,
+    });
+  }
+  const writeHeaders = { Referer: origin + "/demo" };
+  if (mode === "ordinary") writeHeaders.Origin = origin;
+  return apiClient(origin, { Cookie: cookieHeader() }, writeHeaders);
 }
 
 function postForm(id, body, date) {
@@ -66,7 +84,7 @@ function postForm(id, body, date) {
 }
 
 async function exercise(api, reopenPage) {
-  const first = await api("board");
+  const first = await api("board?history=all");
   const { member } = await api("member");
   const { userId, groupId } = member;
   const action = (name, fields) => api("board", "POST", { action: name, groupId, ...fields });
@@ -75,12 +93,21 @@ async function exercise(api, reopenPage) {
   const watch = () => api("watch-link");
   const initialWatch = await watch();
   const initialPosts = await posts();
+  // Each new visit has its own IDs, including hashed IDs for default step
+  // destinations. Compare the people, content and relationships users see.
+  const memberName = new Map(first.members.map(m => [m.userId, m.name]));
+  const sharedTitle = new Map(first.sharedGoals.map(g => [g.id, g.title]));
+  const destination = initialWatch.stepsOptions.find(o => o.goalId === initialWatch.stepsDestination.goalId);
+  assert.ok(destination, "Expected a usable initial steps destination");
+  const sorted = rows => rows.map(row => JSON.stringify(row)).sort();
   const seed = {
-    memberIds: first.members.map(m => [m.userId, m.stampShapes]),
-    goalIds: first.goals.map(g => g.id).sort(),
-    sharedGoalIds: first.sharedGoals.map(g => g.id).sort(),
-    posts: initialPosts.map(p => [p.id, p.body]).sort(),
-    stepsDestination: initialWatch.stepsDestination,
+    members: sorted(first.members.map(m => [m.name, m.avatar, m.stampShapes])),
+    goals: sorted(first.goals.map(g => [memberName.get(g.userId), g.title, g.period, g.target, g.unit, g.visibility])),
+    shared: sorted(first.sharedGoals.map(g => [memberName.get(g.creatorId), g.title, g.period, g.eventDate, g.target, g.unit])),
+    participants: sorted(first.sharedParticipants.map(p => [sharedTitle.get(p.goalId), memberName.get(p.userId), p.target])),
+    calendar: sorted(first.calendarRecords.map(r => [r.scope, r.name, r.title, r.date, r.amount])),
+    posts: sorted(initialPosts.map(p => [p.name, p.body, p.date, p.cheers, p.comments])),
+    stepsDestination: [destination.scope, destination.title],
   };
   const baseline = {
     members: first.members.length, goals: first.goals.length, sharedGoals: first.sharedGoals.length,
@@ -89,11 +116,13 @@ async function exercise(api, reopenPage) {
   };
   assert.equal(member.name, "지우");
   assert.equal(initialWatch.mode, "live");
+  assert.equal(initialWatch.publicDemo, true);
   assert.equal(baseline.watchLinked, false);
 
   const postId = randomUUID();
   await api("posts", "POST", postForm(postId, "QA 모임 활동", first.today));
-  if (reopenPage) api = await reopenPage();
+  api = await reopenPage();
+  assert.deepEqual((await api("member")).member, member, "Reload must retain this visitor and copy");
   assert.equal((await posts()).find(p => p.id === postId)?.body, "QA 모임 활동");
   await api("posts", "PUT", postForm(postId, "QA 모임 활동 수정", first.today));
   assert.equal((await posts()).find(p => p.id === postId)?.body, "QA 모임 활동 수정");
@@ -127,6 +156,11 @@ async function exercise(api, reopenPage) {
   assert.ok(sharedId);
   await action("setMySharedTarget", { userId, goalId: sharedId, target: 18 });
   assert.equal((await api("board")).sharedParticipants.find(p => p.goalId === sharedId && p.userId === userId)?.target, 18);
+  await action("setPersonalRecord", { goalId, userId, date: first.today, amount: 2 });
+  await action("setSharedRecord", { goalId: sharedId, userId, date: first.today, amount: 9 });
+  const recorded = await api("board");
+  assert.equal(recorded.checkins.find(c => c.goalId === goalId && c.date === first.today)?.amount, 2);
+  assert.equal(recorded.sharedCheckins.find(c => c.goalId === sharedId && c.userId === userId && c.date === first.today)?.amount, 9);
   const stampShapes = { daily: "star", weekly: "diamond", monthly: "moon", meeting: "flower" };
   await action("setStampShapes", { userId, stampShapes });
   assert.deepEqual((await api("board")).members.find(m => m.userId === userId)?.stampShapes, stampShapes);
@@ -158,7 +192,7 @@ async function exercise(api, reopenPage) {
   assert.deepEqual((await watch()).stepsDestination, { scope: steps.scope, goalId: steps.goalId });
   await api("watch-link", "DELETE");
   assert.equal((await watch()).linked, false);
-  return baseline;
+  return { groupId, baseline };
 }
 
 async function isolatedRun(run) {
@@ -204,23 +238,23 @@ if (process.argv[2] === "--serve") {
     });
   });
 } else {
-  const check = (label, run) => isolatedRun(async origin => {
-    const baseline = await run(origin);
-    console.log(`PASS ${label}: posts/comments/cheers, goals/stamps/trash, weekly report, watch setup`);
-    return baseline;
+  await isolatedRun(async origin => {
+    const ids = new Set();
+    let expected;
+    for (const [mode, label] of [
+      ["ordinary", "ordinary browser headers"],
+      ["referer", "same-origin Referer only"],
+      ["proof", "browser proof without Origin or Referer"],
+    ]) {
+      const jar = new Map();
+      const reopen = () => openDemoPage(origin, jar, mode);
+      const { groupId, baseline } = await exercise(await reopen(), reopen);
+      assert.ok(!ids.has(groupId), "Each fresh visit must get its own copy");
+      ids.add(groupId);
+      if (expected) assert.deepEqual(baseline, expected, "A new visit must start from the original state");
+      expected = baseline;
+      console.log(`PASS ${label}: reload, posts/comments/cheers, goals/stamps/trash, weekly report, watch setup`);
+    }
+    console.log("PASS: three visitors on the same database retained their own edits and started from equivalent original content.");
   });
-  const ordinary = await check("ordinary browser headers", origin =>
-    exercise(apiClient(origin, { Origin: origin, Referer: origin + "/demo" })));
-  const refererOnly = await check("same-origin Referer only", origin =>
-    exercise(apiClient(origin, { Referer: origin + "/demo" })));
-  const session = await check("public browser session without Origin or Referer, including reload", async origin => {
-    let current = await openDemoPage(origin);
-    return exercise(current.api, async () => {
-      current = await openDemoPage(origin, current.cookie);
-      return current.api;
-    });
-  });
-  assert.deepEqual(refererOnly, ordinary);
-  assert.deepEqual(session, ordinary);
-  console.log("PASS: all three independently migrated SQLite databases started with the same seeded state.");
 }

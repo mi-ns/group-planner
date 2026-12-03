@@ -40,7 +40,6 @@ export async function POST(request: Request) {
     if (!target || target === user.userId) return json({error: "다른 모임원을 선택해 주세요."}, 400);
     if (!await DB.prepare("SELECT 1 FROM members m JOIN member_credentials c ON c.group_id = m.group_id AND c.user_id = m.user_id WHERE m.group_id = ? AND m.user_id = ? AND m.kicked_at IS NULL AND m.name NOT LIKE '방문자-%'").bind(user.groupId, target).first()) return json({error: "현재 참여 중인 모임원만 선택할 수 있습니다."}, 400);
     if (body.action === "resetPin") {
-      if (user.groupId === "course-demo-20261006") return json({error: "공용 시연 계정의 PIN은 2026으로 고정되어 있습니다."}, 403);
       const pin = typeof body.newPin === "string" ? body.newPin : "";
       if (!/^\d{4,12}$/.test(pin)) return json({error: "새 PIN은 숫자 4~12자리로 입력해 주세요."}, 400);
       const salt = newSalt();

@@ -1,6 +1,7 @@
 import { env } from "@/lib/runtime";
 import { clearMemberSession, createMemberSession, getMemberSession, hashPin, newSalt, sameOrigin } from "@/app/member-auth";
-import { DEMO_CODE, ensureDemoGroup } from "@/app/demo-group";
+import { DEMO_CODE, DEMO_INITIALIZING_TIMESTAMP, ensureDemoGroup } from "@/app/demo-group";
+import { DEMO_SOURCE_GROUP, isDemoCopyGroup } from "@/lib/demo-copy-ids";
 
 export const dynamic = "force-dynamic";
 const DB = env.DB!;
@@ -23,7 +24,6 @@ export async function POST(request: Request) {
   if (action === "changePin") {
     const current = await getMemberSession();
     if (!current) return json({ error: "다시 로그인해 주세요." }, 401);
-    if (current.groupId === "course-demo-20261006" && current.userId !== "course-demo-20261006-member-0") return json({ error: "공용 시연 계정의 PIN은 2026으로 고정되어 있습니다." }, 403);
     const oldPin = typeof body.currentPin === "string" ? body.currentPin : "";
     const nextPin = typeof body.newPin === "string" ? body.newPin : "";
     if (!/^\d{4,12}$/.test(oldPin) || !/^\d{4,12}$/.test(nextPin) || nextPin === oldPin) return json({ error: "현재 PIN과 다른 숫자 4~12자리 PIN을 입력해 주세요." }, 400);
@@ -50,22 +50,9 @@ export async function POST(request: Request) {
     } catch (error) { console.error("Avatar update failed", error); return json({ error: "프로필을 저장하지 못했습니다." }, 503); }
   }
   if (action === "guest") {
-    try {
-      const current = await getMemberSession();
-      if (current) return json({ member: current });
-      await ensureDemoGroup();
-      const group = await DB.prepare("SELECT id FROM groups WHERE invite_code = ?").bind(DEMO_CODE).first<{ id: string }>();
-      if (!group) return json({ error: "시연 모임을 찾을 수 없습니다." }, 503);
-      const userId = crypto.randomUUID();
-      const name = `방문자-${userId.slice(0, 6)}`;
-      await DB.prepare("INSERT INTO members (group_id, user_id, name, joined_at) VALUES (?, ?, ?, ?)")
-        .bind(group.id, userId, name, new Date().toISOString()).run();
-      const token = await createMemberSession(group.id, userId);
-      return json({ member: { groupId: group.id, userId, name }, token });
-    } catch (error) {
-      console.error("Guest entry failed", error);
-      return json({ error: "모임에 들어가지 못했습니다. 다시 시도해 주세요." }, 503);
-    }
+    const current = await getMemberSession();
+    if (current && !isDemoCopyGroup(current.groupId)) return json({ member: current });
+    return json({ error: "첫 화면에서 ‘데모 모임 열기’를 선택해 주세요.", demoUrl: "/demo" }, 410);
   }
   if (action === "renameGuest") {
     const current = await getMemberSession();
@@ -106,9 +93,16 @@ export async function POST(request: Request) {
     if (action !== "join") return json({ error: "지원하지 않는 작업입니다." }, 400);
     const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
     if (!/^[A-Z2-9]{8,10}$/.test(code)) return json({ error: "초대 코드를 확인해 주세요." }, 400);
-    if (code === DEMO_CODE) await ensureDemoGroup();
+    if (code === DEMO_CODE) {
+      const source = await DB.prepare("SELECT id, created_at AS createdAt FROM groups WHERE id = ? OR invite_code = ? ORDER BY (id = ?) DESC LIMIT 1")
+        .bind(DEMO_SOURCE_GROUP, code, DEMO_SOURCE_GROUP).first<{ id: string; createdAt: string }>();
+      if (!source || (source.id === DEMO_SOURCE_GROUP && source.createdAt === DEMO_INITIALIZING_TIMESTAMP)) {
+        await ensureDemoGroup();
+      }
+    }
     const group = await DB.prepare("SELECT id FROM groups WHERE invite_code = ?").bind(code).first<{ id: string }>();
     if (!group) return json({ error: "초대 코드를 확인해 주세요." }, 404);
+    if (isDemoCopyGroup(group.id)) return json({ error: "데모 모임은 첫 화면에서 ‘데모 모임 열기’로 입장해 주세요.", demoUrl: "/demo" }, 403);
     const existing = await DB.prepare("SELECT m.user_id AS userId, m.name, c.pin_salt AS salt, c.pin_hash AS hash, c.failed_attempts AS attempts, c.locked_until AS lockedUntil, m.kicked_at AS kickedAt, m.blocked_at AS blockedAt FROM members m LEFT JOIN member_credentials c ON c.group_id = m.group_id AND c.user_id = m.user_id WHERE m.group_id = ? AND m.name = ? COLLATE NOCASE").bind(group.id, name).first<{ userId: string; name: string; salt: string | null; hash: string | null; attempts: number | null; lockedUntil: string | null; kickedAt: string | null; blockedAt: string | null }>();
     if (existing) {
       if (existing.blockedAt) return json({ error: "이 모임에서 참여가 해제된 계정입니다." }, 403);

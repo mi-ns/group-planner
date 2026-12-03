@@ -34,7 +34,7 @@ const db = {
   },
 };
 const context = createContext({
-  console, crypto: webcrypto, TextEncoder, Uint8Array, Date, Intl, URL, Request, Response, Headers,
+  console, crypto: webcrypto, TextEncoder, Uint8Array, Date, Intl, URL, Request, Response, Headers, File,
   process: { env: { DEMO_ADMIN_PIN: '987654' } },
 });
 const modules = new Map();
@@ -51,7 +51,11 @@ modules.set(resolve(root, 'lib/runtime.ts'), modules.get('@/lib/runtime'));
 synthetic('next/headers', {
   headers: async () => requestHeaders,
   cookies: async () => ({
-    get: () => cookie ? { value: cookie } : undefined,
+    get: name => {
+      if (name === 'harumate_session') return cookie ? { value: cookie } : undefined;
+      const token = (requestHeaders.get('cookie') ?? '').split('; ').find(pair => pair.startsWith(name + '='));
+      return token ? { value: token.slice(name.length + 1) } : undefined;
+    },
     set: (_name, value) => { cookie = value; },
     delete: () => { cookie = ''; },
   }),
@@ -91,7 +95,7 @@ const post = (path, body, extra = {}) => new Request(base + path, {
 });
 const getBoard = (params = '') => board.GET(new Request(base + '/api/board' + params));
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-const demo = 'course-demo-20261006';
+const sourceGroup = 'course-demo-20261006';
 async function join(nickname, pin = '2026') {
   const r = await member.POST(post('/api/member', { action: 'join', code: 'DEMOABCD', nickname, pin }));
   assert.equal(r.status, 200); const data = await r.json(); assert.ok(data.token); return data;
@@ -121,14 +125,14 @@ let oldCount, newCount;
 for (const who of ['지우', '민서', '하린']) {
   await join(who, who === '민서' ? '987654' : '2026');
   for (const params of ['', '?month=2026-09', '?history=all']) {
-    sql.prepare('UPDATE members SET avatar=? WHERE group_id=? AND user_id=?').run('snoopy', demo, demo + '-member-0');
+    sql.prepare('UPDATE members SET avatar=? WHERE group_id=? AND user_id=?').run('snoopy', sourceGroup, sourceGroup + '-member-0');
     let expected;
     if (oldBoard) {
       statements = [];
       expected = await (await oldBoard.GET(new Request(base + '/api/board' + params))).json();
       oldCount = statements.length;
     }
-    sql.prepare('UPDATE members SET avatar=? WHERE group_id=? AND user_id=?').run('snoopy', demo, demo + '-member-0');
+    sql.prepare('UPDATE members SET avatar=? WHERE group_id=? AND user_id=?').run('snoopy', sourceGroup, sourceGroup + '-member-0');
     const before = snapshot(); statements = [];
     const response = await getBoard(params);
     assert.equal(response.status, 200);
@@ -136,12 +140,55 @@ for (const who of ['지우', '민서', '하린']) {
     if (expected) assert.deepEqual(actual, expected);
     assert.ok(snapshot() === before, 'Board GET must not mutate records, credentials, or sessions');
     assert.ok(statements.every(q => /^SELECT\b/i.test(q.trim())), 'Board GET should only read');
-    assert.equal(actual.members.find(m => m.userId === demo + '-member-0').avatar, 'dog');
-    assert.equal(actual.goals.some(g => g.userId === demo + '-member-4'), who === '하린');
+    assert.equal(actual.members.find(m => m.userId === sourceGroup + '-member-0').avatar, 'dog');
+    assert.equal(actual.goals.some(g => g.userId === sourceGroup + '-member-4'), who === '하린');
   }
 }
 console.log('PASS: identical board responses for 3 users × current month / previous month / full history; private visibility, avatar compatibility, zero writes');
 if (oldCount) console.log(`Board SQL calls: ${oldCount} → ${newCount}; demo maintenance removed from reads`);
+
+async function publicJson(path, method = 'GET', body) {
+  const isForm = body instanceof FormData;
+  const options = method === 'GET' ? {} : {
+    method, headers: isForm ? { Origin: base } : { Origin: base, 'Content-Type': 'application/json' },
+    body: isForm ? body : JSON.stringify(body),
+  };
+  const request = new Request(base + '/demo/api/' + path, options);
+  const context = { params: Promise.resolve({ path: [path.split('?')[0]] }) };
+  const response = await demoApi[method](request, context);
+  const result = await response.json();
+  assert.equal(response.status, 200, method + ' ' + path + ': ' + JSON.stringify(result));
+  return result;
+}
+
+function sourceSnapshot() {
+  const children = {
+    checkins: 'goal_id IN (SELECT id FROM goals WHERE group_id=:group)',
+    shared_checkins: 'goal_id IN (SELECT id FROM shared_goals WHERE group_id=:group)',
+    shared_participants: 'goal_id IN (SELECT id FROM shared_goals WHERE group_id=:group)',
+    post_comments: 'post_id IN (SELECT id FROM posts WHERE group_id=:group)',
+    post_reactions: 'post_id IN (SELECT id FROM posts WHERE group_id=:group)',
+    activity_media: 'goal_id IN (SELECT id FROM goals WHERE group_id=:group UNION ALL SELECT id FROM shared_goals WHERE group_id=:group)',
+    groups: 'id=:group',
+  };
+  const tables = sql.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all();
+  return JSON.stringify(tables.flatMap(({ name }) => {
+    const columns = sql.prepare(`PRAGMA table_info("${name}")`).all();
+    const where = children[name] ?? (columns.some(c => c.name === 'group_id') ? 'group_id=:group' : null);
+    return where ? [[name, sql.prepare(`SELECT * FROM "${name}" WHERE ${where} ORDER BY rowid`)
+      .all({ group: sourceGroup })]] : [];
+  }));
+}
+
+// A detail edited by the author after seeding must appear in a fresh copy.
+const sourceMember = (await join('지우')).member;
+const posts = await api('app/api/posts/route.ts');
+const sourcePostId = sourceGroup + '-post-1';
+sql.prepare('UPDATE posts SET body=? WHERE id=?').run('공개 예시 모임에서 수정한 독서 기록', sourcePostId);
+assert.equal((await watch.POST(post('/api/watch-link', {}))).status, 200);
+const sourceBoard = await (await getBoard('?history=all')).json();
+const sourceFeed = (await (await posts.GET(new Request(base + '/api/posts'))).json()).activities;
+const sourceState = sourceSnapshot();
 
 // A regular room, personal goal, decimal record, and soft deletion still work.
 const created = await member.POST(post('/api/member', { action: 'create', groupName: 'Regression only', nickname: 'Tester', pin: '5678' }));
@@ -150,16 +197,73 @@ const regular = (await created.json()).member;
 const demoApi = await api('app/demo/api/[...path]/route.ts');
 const demoMemberPath = { params: Promise.resolve({ path: ['member'] }) };
 const personalCookie = cookie;
+const copyCount = () => sql.prepare("SELECT COUNT(*) AS n FROM groups WHERE id LIKE 'demo-copy-%'").get().n;
+assert.equal((await demoApi.GET(new Request(base + '/demo/api/member'), demoMemberPath)).status, 403);
+assert.equal(copyCount(), 0);
+const visitA = 'a'.repeat(64), visitB = 'b'.repeat(64);
+requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitA);
 const [personalAccount, demoAccount] = await Promise.all([
   member.GET().then(response => response.json()),
   demoApi.GET(new Request(base + '/demo/api/member'), demoMemberPath).then(response => response.json()),
 ]);
 assert.equal(personalAccount.member.userId, regular.userId);
-assert.equal(demoAccount.member.userId, demo + '-member-1');
+const demo = demoAccount.member.groupId;
+assert.match(demo, /^demo-copy-[0-9a-f]{32}$/);
+assert.notEqual(demo, sourceGroup);
+assert.equal(demoAccount.member.userId, demo + '-member');
+assert.equal(demoAccount.member.name, sourceMember.name);
 assert.equal((await demoApi.POST(post('/demo/api/member', { action: 'logout' }), demoMemberPath)).status, 405);
 assert.equal(cookie, personalCookie);
 assert.equal((await (await member.GET()).json()).member.userId, regular.userId);
-console.log('PASS: the shared demo and a signed-in personal account stay isolated across concurrent requests');
+const demoBoardUrl = '/demo/api/board';
+const demoBoardPath = { params: Promise.resolve({ path: ['board'] }) };
+const readDemoBoard = () => publicJson('board');
+const copiedBoard = await publicJson('board?history=all');
+const copiedFeed = (await publicJson('posts')).activities;
+
+function sortedFacts(values) { return values.map(value => JSON.stringify(value)).sort(); }
+function boardFacts(board) {
+  const names = new Map(board.members.map(m => [m.userId, m.name]));
+  const titles = new Map(board.sharedGoals.map(g => [g.id, g.title]));
+  const publicGoals = board.goals.filter(g => g.visibility === 'group');
+  const publicTitles = new Map(publicGoals.map(g => [g.id, g.title]));
+  return {
+    name: board.groups[0].name,
+    owner: names.get(board.groups[0].ownerId),
+    members: sortedFacts(board.members.map(m => [m.name, m.avatar, m.stampShapes])),
+    goals: sortedFacts(publicGoals.map(g => [names.get(g.userId), g.title, g.target, g.unit])),
+    shared: sortedFacts(board.sharedGoals.map(g => [g.title, g.period, g.eventDate, g.unit, g.target])),
+    targets: sortedFacts(board.sharedParticipants.map(p => [titles.get(p.goalId), names.get(p.userId), p.target])),
+    records: sortedFacts(board.checkins.filter(c => publicTitles.has(c.goalId)).map(c => [publicTitles.get(c.goalId), c.date, c.amount])),
+    sharedRecords: sortedFacts(board.sharedCheckins.map(c => [titles.get(c.goalId), names.get(c.userId), c.date, c.amount])),
+  };
+}
+function postFacts(feed) {
+  return sortedFacts(feed.map(p => [p.name, p.body, p.date, p.comments, p.cheers, p.cheered]));
+}
+assert.deepEqual(boardFacts(copiedBoard), boardFacts(sourceBoard));
+assert.deepEqual(postFacts(copiedFeed), postFacts(sourceFeed));
+assert.ok(copiedFeed.some(p => p.body === '공개 예시 모임에서 수정한 독서 기록'));
+for (const [sourceRows, copyRows, key] of [
+  [sourceBoard.members, copiedBoard.members, 'userId'], [sourceBoard.goals, copiedBoard.goals, 'id'],
+  [sourceBoard.sharedGoals, copiedBoard.sharedGoals, 'id'], [sourceFeed, copiedFeed, 'id'],
+]) {
+  const ids = new Set(sourceRows.map(row => row[key]));
+  assert.ok(copyRows.length > 0 && copyRows.every(row => !ids.has(row[key])));
+}
+assert.ok(sourceBoard.goals.some(g => g.visibility === 'private'));
+assert.ok(copiedBoard.goals.every(g => g.visibility === 'group'));
+assert.ok(sql.prepare('SELECT 1 FROM watch_links WHERE group_id=?').get(sourceGroup));
+for (const table of ['watch_links', 'sessions']) {
+  assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE group_id=?`).get(demo).n, 0);
+}
+assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM member_credentials c JOIN member_credentials original
+  ON c.pin_hash=original.pin_hash OR c.pin_salt=original.pin_salt WHERE c.group_id=? AND original.group_id=?`).get(demo, sourceGroup).n, 0);
+const originalSharedGoal = sourceBoard.sharedGoals.find(g => g.id === sourceGroup + '-shared-0');
+const copiedSharedGoal = copiedBoard.sharedGoals.find(g => g.title === originalSharedGoal.title);
+assert.ok(copiedSharedGoal);
+assert.ok(sourceSnapshot() === sourceState, 'Creating a copy must leave the source untouched');
+console.log('PASS: login and public demo use distinct identities, goal and post IDs. Public targets, records and edited posts match the source. Private goals, credentials and device keys are isolated');
 
 // All requests here are Fetch objects in the VM with an in-memory SQLite database.
 {
@@ -268,7 +372,7 @@ async function checkDemoFailure(path, body, expected) {
 }
 try {
   const publicRecord = {
-    action: 'setSharedRecord', groupId: demo, goalId: demo + '-shared-0',
+    action: 'setSharedRecord', groupId: demo, goalId: copiedSharedGoal.id,
     userId: demoAccount.member.userId, date: today, amount: 15,
   };
   mockDatabaseFault(/INSERT INTO shared_checkins/i,
@@ -281,7 +385,7 @@ try {
   ]);
   assert.notEqual(boardId, validationId, 'Concurrent failures retain separate diagnostic contexts');
 
-  mockDatabaseFault(/FROM members m JOIN groups g/i,
+  mockDatabaseFault(/FROM members m\s+JOIN groups g/i,
     Object.assign(new Error('Connection lost to ' + privateMarker), { code: 'ECONNRESET' }));
   await checkDemoFailure('reports', {}, { status: 500, stage: 'demo.member', cause: 'ECONNRESET' });
 
@@ -300,9 +404,6 @@ try {
 }
 console.log('PASS: public demo support IDs correlate safe causes for schema, connection and validation failures; private requests and successes stay unchanged');
 
-const demoBoardUrl = '/demo/api/board';
-const demoBoardPath = { params: Promise.resolve({ path: ['board'] }) };
-const readDemoBoard = async () => (await demoApi.GET(new Request(base + demoBoardUrl), demoBoardPath)).json();
 const demoStepsTitle = '데모 걸음 기록 테스트';
 const createDemoGoal = post(demoBoardUrl, {
   action: 'addGoal', groupId: demo, title: demoStepsTitle, period: 'daily',
@@ -390,7 +491,7 @@ for (const [candidate, code] of [[undefined, 'DEMO_ORIGIN'], [expiredTicket, 'DE
   assert.equal(response.headers.get('x-request-id'), error.requestId);
 }
 for (const changes of [
-  { _demoRecordTicket: 'invalid-fixture' }, { groupId: regular.groupId }, { userId: demo + '-member-0' },
+  { _demoRecordTicket: 'invalid-fixture' }, { groupId: regular.groupId }, { userId: sourceMember.userId },
   { entries: [{ scope: 'personal', goalId: 'unknown-fixture-goal', amount: 3000 }] },
   { action: 'addGoal', title: demoStepsTitle, period: 'daily', target: 7000, unit: '보', visibility: 'private' },
 ]) {
@@ -401,6 +502,51 @@ assert.ok(snapshot() === beforeDeniedWrites, 'Rejected tickets and out-of-scope 
 assert.equal((await (await member.GET()).json()).member.userId, regular.userId);
 assert.equal(cookie, personalCookie);
 console.log('PASS: public record tickets support dated saves and retries while enforcing expiry, member, goal and route boundaries');
+
+const copiedOwnGoal = copiedBoard.goals.find(g => g.userId === demoAccount.member.userId);
+const copiedOwnPost = copiedFeed.find(p => p.userId === demoAccount.member.userId);
+await publicJson('board', 'POST', { ...copiedOwnGoal, action: 'updateGoal', groupId: demo, goalId: copiedOwnGoal.id, title: '복사본에서 수정한 목표' });
+await publicJson('board', 'POST', { action: 'setSharedRecord', groupId: demo, goalId: copiedSharedGoal.id, date: today, amount: 43 });
+assert.ok((await readDemoBoard()).sharedCheckins.some(c => c.goalId === copiedSharedGoal.id && c.userId === demoAccount.member.userId && c.date === today && c.amount === 43));
+const edit = new FormData();
+edit.set('id', copiedOwnPost.id);
+edit.set('body', '복사본에서 수정한 게시물');
+await publicJson('posts', 'PUT', edit);
+const commentId = webcrypto.randomUUID();
+const comment = { postId: copiedOwnPost.id, id: commentId, body: '복사본에만 남기는 응원' };
+assert.equal((await publicJson('comments', 'POST', comment)).comment.body, comment.body);
+assert.equal((await publicJson('posts', 'PATCH', { id: copiedOwnPost.id })).cheered, !copiedOwnPost.cheered);
+const report = await publicJson('reports', 'POST', { groupId: demo, range: 'weekly', anchor: '2026-09-23' });
+assert.equal(report.mode, 'rules'); // This suite intentionally runs without an external AI key.
+assert.ok(report.facts.recordCount > 0 && report.writing.cards.length > 0);
+assert.equal((await publicJson('watch-link')).linked, false);
+assert.ok((await publicJson('watch-link', 'POST', {})).token);
+assert.equal((await publicJson('watch-link')).linked, true);
+assert.ok((await publicJson('posts')).activities.some(p => p.id === copiedOwnPost.id && p.body === edit.get('body')));
+await publicJson('board', 'POST', { action: 'deleteGoal', groupId: demo, goalId: copiedOwnGoal.id });
+await publicJson('posts', 'DELETE', { id: copiedOwnPost.id });
+const trash = (await publicJson('trash')).items;
+const removed = trash.filter(i => i.id === copiedOwnPost.id || i.id === copiedOwnGoal.id);
+assert.equal(removed.length, 2);
+await publicJson('trash', 'POST', { action: 'restoreAll', items: removed });
+assert.ok((await readDemoBoard()).goals.some(g => g.id === copiedOwnGoal.id && g.title === '복사본에서 수정한 목표'));
+assert.ok((await publicJson('posts')).activities.some(p => p.id === copiedOwnPost.id));
+await publicJson('posts', 'DELETE', { id: copiedOwnPost.id });
+await publicJson('trash', 'POST', { action: 'empty', items: (await publicJson('trash')).items.filter(i => i.id === copiedOwnPost.id) });
+assert.equal(sql.prepare('SELECT 1 FROM posts WHERE id=?').get(copiedOwnPost.id), undefined);
+requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitB);
+const otherDemo = (await publicJson('member')).member;
+assert.notEqual(otherDemo.groupId, demo);
+assert.equal((await publicJson('watch-link')).linked, false);
+const otherBoard = await publicJson('board?history=all');
+assert.deepEqual(boardFacts(otherBoard), boardFacts(sourceBoard));
+assert.deepEqual(postFacts((await publicJson('posts')).activities), postFacts(sourceFeed));
+requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitA);
+assert.equal((await publicJson('member')).member.groupId, demo);
+assert.ok((await readDemoBoard()).goals.some(g => g.title === '복사본에서 수정한 목표'));
+assert.equal(copyCount(), 2);
+assert.ok(sourceSnapshot() === sourceState, 'Demo record, goal, post and trash actions leave every source row unchanged');
+console.log('PASS: records, goal edits, posts, comments, cheers, weekly report, watch link and trash act on the visitor copy. A different visitor starts from the original');
 
 let r = await board.POST(post('/api/board', { action: 'addGoal', groupId: regular.groupId, title: '테스트 러닝', period: 'daily', target: 2.5, unit: 'km', visibility: 'private' }));
 assert.equal(r.status, 200);
@@ -439,11 +585,11 @@ assert.ok(ownerBoard.checkins.some(c => c.amount === 4500));
 console.log('PASS: anonymous watch preview, demo member and admin watch connections, workout deduplication, cumulative steps and stale-sample handling');
 
 // Sign-in retains the old seed repair path and never restores deleted examples.
-sql.prepare('UPDATE shared_goals SET deleted_at=? WHERE id=?').run('2026-11-16', demo + '-extras-stretch');
-sql.prepare('UPDATE posts SET body=? WHERE id=?').run('사용자가 수정한 게시물', demo + '-post-0');
+sql.prepare('UPDATE shared_goals SET deleted_at=? WHERE id=?').run('2026-11-16', sourceGroup + '-extras-stretch');
+sql.prepare('UPDATE posts SET body=? WHERE id=?').run('사용자가 수정한 게시물', sourceGroup + '-post-0');
 await join('지우');
-assert.equal(sql.prepare('SELECT deleted_at FROM shared_goals WHERE id=?').get(demo + '-extras-stretch').deleted_at, '2026-11-16');
-assert.equal(sql.prepare('SELECT body FROM posts WHERE id=?').get(demo + '-post-0').body, '사용자가 수정한 게시물');
+assert.equal(sql.prepare('SELECT deleted_at FROM shared_goals WHERE id=?').get(sourceGroup + '-extras-stretch').deleted_at, '2026-11-16');
+assert.equal(sql.prepare('SELECT body FROM posts WHERE id=?').get(sourceGroup + '-post-0').body, '사용자가 수정한 게시물');
 assert.equal((await getBoard()).status, 200);
 console.log('PASS: demo initialization remains available; edited posts and deleted goals stay unchanged');
 sql.close();

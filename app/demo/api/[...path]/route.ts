@@ -129,7 +129,7 @@ async function publicApi(request: Request, path: string, at: (stage: string) => 
 
   at("demo.member");
   const user = await getPublicDemoMember();
-  if (!user) return failure("시연 계정을 사용할 수 없습니다.", 403);
+  if (!user) return failure("데모 복사본을 찾을 수 없습니다. 쿠키를 허용하고 데모를 다시 열어 주세요.", 403);
 
   if (!originApproved) {
     const checked = await verifyDemoWrite(request, user, boardSave, at);

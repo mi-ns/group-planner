@@ -105,7 +105,7 @@ export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean
         {!demo&&status?.stepsOptions?.map(g=><option key={destinationKey(g)} value={destinationKey(g)}>{g.scope==='shared'?'공동 목표':'개인 목표'} · {g.title}</option>)}
       </select>
       <button style={button} disabled={demo||busy||status?.mode!=='live'||!stepsKey||stepsKey===destinationKey(status?.stepsDestination)} onClick={()=>void saveSteps()}>걸음수 저장 위치 변경</button>
-      <p>매일 반복하는 ‘보’ 단위 개인 목표와 참여 중인 공동 목표를 선택할 수 있습니다. 공동 목표에서도 현재 계정의 기록만 갱신합니다. 데모 시연 계정은 공동 목표 ‘하루 7,000보’에 연결해 두었습니다.</p>
+      <p>매일 반복하는 ‘보’ 단위 개인 목표와 참여 중인 공동 목표를 선택할 수 있습니다. 공동 목표에서도 현재 계정의 기록만 갱신합니다.</p>
       <p>기존 단축어와 연결 키는 그대로 사용합니다. 저장 위치 변경은 다음 전송부터 적용되며 이전 기록은 이동하지 않습니다. 오늘 누적값을 갱신하므로 3,000보 다음에 4,500보를 보내면 4,500보로 표시됩니다.</p>
       </>}
     </section>}
@@ -113,7 +113,7 @@ export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean
       <h2 style={{fontSize:20,fontWeight:700}}>3. 단축어 연결</h2>
       <p><strong>{metricId==='steps'?'걸음수 전송: 실행할 때 기기 하나를 선택합니다.':'운동 완료: 운동 종료 자동화에서 workout 입력을 전달해야 합니다. 일반 실행은 걸음수만 전송합니다.'}</strong></p>
       {demo?<p>미리보기에서는 키를 발급하지 않습니다. 로그인하거나 ‘내 연결 설정으로 돌아가기’를 누르면 실제로 연결할 수 있습니다.</p>:<p>운동과 걸음수에 같은 키를 사용합니다. 기존 키가 있으면 다시 만들 필요가 없습니다.</p>}
-      {!demo&&status?.publicDemo&&<p style={{color:'#765923',background:'#fff8e7',padding:12,borderRadius:10}}>공용 데모에서도 실제 연동을 시연할 수 있습니다. 전송한 걸음수는 현재 데모 계정에 저장되어 같은 계정 사용자도 볼 수 있습니다. 새 키를 발급하면 이 계정의 이전 연결 키는 해제됩니다. 시연이 끝나면 ‘연결 해제’를 눌러 주세요.</p>}
+      {!demo&&status?.publicDemo&&<p style={{color:'#765923',background:'#fff8e7',padding:12,borderRadius:10}}>여기서 발급한 키로 전송한 걸음수와 운동 기록은 데모 복사본에 저장됩니다. 새 키를 발급하면 이 복사본의 기존 키가 해제됩니다. 체험이 끝나면 ‘연결 해제’를 눌러 주세요.</p>}
       <button style={button} disabled={demo||busy||status?.mode!=='live'} onClick={()=>void act('POST')}>{status?.linked&&!demo?'새 연결 키 발급 · 기존 키 교체':'연결 키 만들기'}</button>
       <button style={button} disabled={demo||busy||!status?.linked} onClick={()=>void act('DELETE')}>연결 해제</button>
       {!demo&&token&&<label style={{display:'block',marginTop:16}}>개인 연결 키 · 공유하지 마세요<textarea readOnly value={token} style={{display:'block',width:'100%',padding:12,wordBreak:'break-all'}}/></label>}
@@ -126,7 +126,7 @@ export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean
         <li>건강 데이터 접근을 허용하고, 오늘 걸음수를 기록한 본인의 Apple Watch 또는 iPhone 하나를 선택하세요.</li>
         <li>전송 후 그룹 플래너에서 오늘 걸음수가 반영됐는지 확인하세요.</li>
       </ol>
-      {demo&&<p>설치 링크는 열어볼 수 있지만, 이 미리보기 화면에서는 키를 발급하지 않습니다. 공용 데모 계정도 실제 연결 설정에서는 키 발급과 기록 전송이 가능합니다.</p>}
+      {demo&&<p>미리보기에서도 단축어 설치 링크를 열 수 있습니다.</p>}
     </section>}
     <section style={card}>
       <h2 style={{fontSize:20,fontWeight:700}}>실행 방식과 기기 선택</h2>

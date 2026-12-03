@@ -1,37 +1,36 @@
 import { env, type D1PreparedStatement } from "@/lib/runtime";
+import { DEMO_SOURCE_GROUP, DEMO_INITIALIZING_TIMESTAMP as INITIALIZING, isDemoCopyGroup } from "@/lib/demo-copy-ids";
+import { ensureDemoCopy } from "@/lib/demo-copy";
+import { maintainDemoCopies } from "@/lib/demo-copy-lifecycle";
+import { getDemoCopyGroupId } from "@/lib/demo-visit";
 import { hashPin, newSalt, type MemberSession } from "./member-auth";
 
 export const DEMO_CODE = "DEMOABCD";
-const GROUP = "course-demo-20261006";
+const GROUP = DEMO_SOURCE_GROUP;
 const START = "2026-08-10T00:00:00.000Z";
-const INITIALIZING = "2026-08-10T00:00:01.000Z";
+export { INITIALIZING as DEMO_INITIALIZING_TIMESTAMP };
 const PEOPLE = ["민서", "지우", "서연", "도윤", "하린"];
 const AVATARS = ["dog", "fox", "rabbit", "bear", "penguin"];
 const user = (i: number) => `${GROUP}-member-${i}`;
 let pendingInitialization: Promise<void> | undefined;
 
 export function isPublicDemoMember(member: MemberSession) {
-  return member.groupId === GROUP && member.userId === user(1) && member.name === PEOPLE[1];
+  return isDemoCopyGroup(member.groupId) && member.userId === member.groupId + "-member" && member.name === PEOPLE[1];
+}
+
+async function prepareNewDemoCopy() {
+  const source = await env.DB!.prepare("SELECT created_at FROM groups WHERE id = ?")
+    .bind(GROUP).first<{ created_at: string }>();
+  if (!source || source.created_at === INITIALIZING) {
+    pendingInitialization ??= ensureDemoGroup().finally(() => { pendingInitialization = undefined; });
+    await pendingInitialization;
+  }
+  await maintainDemoCopies();
 }
 
 export async function getPublicDemoMember(): Promise<MemberSession | null> {
-  const db = env.DB!;
-  const findMember = () => db.prepare(`
-    SELECT m.group_id AS groupId, m.user_id AS userId, m.name
-    FROM members m JOIN groups g ON g.id = m.group_id
-    JOIN member_credentials c ON c.group_id = m.group_id AND c.user_id = m.user_id
-    WHERE g.id = ? AND g.invite_code = ? AND g.created_at <> ? AND m.user_id = ? AND m.name = ?
-      AND g.owner_id <> m.user_id AND m.kicked_at IS NULL AND m.blocked_at IS NULL
-  `).bind(GROUP, DEMO_CODE, INITIALIZING, user(1), PEOPLE[1]).first<MemberSession>();
-
-  const member = await findMember();
-  if (member) return member;
-  const group = await db.prepare("SELECT invite_code AS code, created_at AS createdAt FROM groups WHERE id = ?")
-    .bind(GROUP).first<{ code: string; createdAt: string }>();
-  if (group && (group.code !== DEMO_CODE || group.createdAt !== INITIALIZING)) return null;
-  pendingInitialization ??= ensureDemoGroup().finally(() => { pendingInitialization = undefined; });
-  await pendingInitialization;
-  return findMember();
+  const groupId = await getDemoCopyGroupId();
+  return groupId ? ensureDemoCopy(groupId, prepareNewDemoCopy) : null;
 }
 
 const ORIGINAL_MESSAGES = ["퇴근 후 가볍게 뛰었어요. 이번 주 목표까지 조금 남았네요!", "잠들기 전에 독서 완료. 조금씩 읽으니 어느새 한 권을 다 읽었어요.", "오늘은 바빠서 영어 공부를 절반만 했어요. 내일 다시 이어갈게요.", "주말 운동 완료! 다음 주에도 꾸준히 해보겠습니다.", "이번 달 두 번째 책 완독. 다음 책도 함께 추천해 주세요."];

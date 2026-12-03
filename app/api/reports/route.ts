@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getMemberSession, sameOrigin } from "@/app/member-auth";
 import { env } from "@/lib/runtime";
+import { isDemoCopyGroup } from "@/lib/demo-copy-ids";
+import { DEMO_REPORT_QUOTA } from "@/lib/demo-copy-lifecycle";
 import { buildReportFacts, reportWindow, ruleReport, validReportDate, type GroupReport, type ReportRange } from "@/lib/group-report";
 import { generateReportWriting, reportFailureNotice, reportModelInput, REPORT_MODEL, REPORT_VERSION, validateReportWriting } from "@/lib/report-ai";
 import { loadReportSource } from "@/lib/report-source";
@@ -45,11 +47,12 @@ export async function POST(request: Request) {
       const now = new Date().toISOString();
       await DB.prepare("UPDATE group_report_attempts SET status = 'failed' WHERE status = 'pending' AND created_at < ?").bind(new Date(Date.now() - 120000).toISOString()).run();
       const id = randomUUID();
+      const quotaGroup = isDemoCopyGroup(member.groupId) ? DEMO_REPORT_QUOTA : member.groupId;
       // One atomic statement enforces shared limits across Vercel instances.
       const inserted = await DB.prepare(`INSERT OR IGNORE INTO group_report_attempts (id, cache_key, group_id, day, created_at, status)
         SELECT ?, ?, ?, ?, ?, 'pending'
         WHERE (SELECT COUNT(*) FROM group_report_attempts WHERE day = ? AND group_id = ?) < 8
-        AND (SELECT COUNT(*) FROM group_report_attempts WHERE day = ?) < 100`).bind(id, cacheKey, member.groupId, today, now, today, member.groupId, today).run();
+        AND (SELECT COUNT(*) FROM group_report_attempts WHERE day = ?) < 100`).bind(id, cacheKey, quotaGroup, today, now, today, quotaGroup, today).run();
       if (!inserted.meta.changes) return fallback("다른 리포트를 생성 중이거나 오늘의 AI 생성 횟수를 모두 사용했습니다. 기본 리포트는 계속 볼 수 있습니다.");
       try {
         const writing = await generateReportWriting(facts, apiKey);

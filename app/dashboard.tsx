@@ -81,6 +81,12 @@ type DashboardProps = {
   initialDemoRecordTicket?: string;
 };
 
+function DemoEntryLink({ className = "primary-button form-submit" }: { className?: string }) {
+  // A full navigation lets the entry redirect set the browser's demo cookie before rendering.
+  // eslint-disable-next-line @next/next/no-html-link-for-pages
+  return <a href="/demo" className={className}><Sparkles size={17} aria-hidden="true" /> 데모 모임 열기</a>;
+}
+
 function ProjectFooter() {
   return (
     <footer className={loginStyles.projectFooter}>
@@ -247,7 +253,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     try {
       const response = await fetch(plannerPath(`/api/board?groupId=${encodeURIComponent(selected)}&month=${encodeURIComponent(calendarMonth)}`, demo), { headers: authHeaders(), cache: "no-store" });
       const data = await readApiResponse(response) as Board & { error?: string; groupId?: string };
-      if (response.status === 401) {setAccessRevoked(true);setOwnerOpen(false);setDialog(null);setBoard({groups:[],members:[],goals:[],checkins:[],sharedGoals:[],sharedParticipants:[],sharedCheckins:[],calendarRecords:[],today:""});setActivities([]);setError(demo ? "공용 데모에 연결하지 못했습니다. 다시 시도해 주세요." : "모임 연결이 해제되었습니다. 다시 참여하려면 모임 코드와 닉네임·PIN을 입력해 주세요.");return;}
+      if (response.status === 401) {setAccessRevoked(true);setOwnerOpen(false);setDialog(null);setBoard({groups:[],members:[],goals:[],checkins:[],sharedGoals:[],sharedParticipants:[],sharedCheckins:[],calendarRecords:[],today:""});setActivities([]);setError(demo ? "데모 모임에 연결하지 못했습니다. 다시 시도해 주세요." : "모임 연결이 해제되었습니다. 다시 참여하려면 모임 코드와 닉네임·PIN을 입력해 주세요.");return;}
       if (!response.ok) throw new Error(data.error);
       setAccessRevoked(false);setBoard(data);
       if (refreshActivities) void loadActivities(selected || data.groups[0]?.id || "");
@@ -333,14 +339,11 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     } catch (cause) { setError(cause instanceof Error ? cause.message : "PIN을 변경하지 못했습니다."); }
     finally { setSaving(false); }
   }
-  function openDemoConnection() {
-    void connectExisting({ code: "DEMOABCD", nickname: "지우", pin: "2026" }, true);
-  }
-  async function connectExisting(credentials = { code, nickname, pin }, isDemo = false) {
+  async function connectExisting() {
     if (demo || saving) return;
     setSaving(true); setError("");
     try {
-      const response = await fetch(plannerPath("/api/member", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "join", ...credentials }) });
+      const response = await fetch(plannerPath("/api/member", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "join", code, nickname, pin }) });
       const data = await readApiResponse(response) as { member?: { groupId: string; userId: string; name: string }; token?: string; error?: string };
       if (!response.ok || !data.member || !data.token) throw new Error(data.error || "기존 기록에 연결하지 못했습니다.");
       tokenRef.current = data.token;
@@ -349,7 +352,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
       setMember({ id: data.member.userId, name: data.member.name, groupId: data.member.groupId });
       setGroupId(data.member.groupId);
       setPin("");
-      if (!isDemo && pendingRecord && data.member.groupId === groupId) { openRecord(pendingRecord.goal, "shared", pendingRecord.target, pendingRecord.userId, pendingRecord.personName); setPendingRecord(null); }
+      if (pendingRecord && data.member.groupId === groupId) { openRecord(pendingRecord.goal, "shared", pendingRecord.target, pendingRecord.userId, pendingRecord.personName); setPendingRecord(null); }
       else { setPendingRecord(null); setDialog(null); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "기존 기록에 연결하지 못했습니다."); }
     finally { setSaving(false); }
@@ -523,10 +526,8 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
       <div className="demo-connect-card">
         <strong>그룹 플래너 미리 체험하기</strong>
         <p>로그인 없이 데모 모임에서 활동을 기록하고, 사람마다 다른 목표량과 달성률을 확인해 보세요.</p>
-        <Link className="primary-button form-submit" href="/demo" prefetch={false}>
-          <Sparkles size={17} aria-hidden="true" /> 데모 모임 열기
-        </Link>
-        <p>데모 모임 코드: <b>DEMOABCD</b> · 공용 시연 계정(부방장 지우)에서 입력한 기록은 다른 방문자에게도 보입니다.</p>
+        <DemoEntryLink />
+        <p>이 브라우저에 전용 복사본이 열립니다. 같은 브라우저로 다시 오면 이어서 체험할 수 있어요.</p>
       </div>
     <form onSubmit={e => { e.preventDefault(); void (dialog === "createGroup" ? createGroup() : connectExisting()); }}>
       {dialog === "createGroup" ? <label>모임 이름<input autoFocus required maxLength={40} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="예: 우리의 루틴"/></label> : <label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드" autoComplete="off"/></label>}
@@ -546,10 +547,10 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     </header>
 
     <main className="main-wrap board-redesign">
-      {demo && <p className="privacy-hint"><strong>공용 데모 모임</strong> · 지우로 체험 중입니다. 입력한 기록은 다른 방문자에게도 보입니다.</p>}
+      {demo && <p className="privacy-hint"><strong>내 데모 복사본</strong> · {member.name}의 목표와 활동 기록을 바꿔 보세요. 변경 내용은 이 브라우저의 복사본에 저장됩니다.</p>}
       <div className="headline-row">
         <div className="page-heading"><span className="date-caption">{periodLabel(today, "daily")}</span><h1>{screen === "analysis" ? "기록 분석" : screen === "calendar" ? "사람별 기록 달력" : screen === "activity" ? "모임 활동" : "함께하는 목표"}</h1>{screen === "goals" && member && <button type="button" className="subtle-button today-record-button" disabled={loading || saving} onClick={openQuickRecord}><Plus size={16}/> 오늘 기록</button>}</div>
-        {member?.name.startsWith("방문자-") && <div className="top-actions"><button type="button" className="primary-button" onClick={openDemoConnection}><Sparkles size={17}/> 데모 체험하기</button><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }}><Users size={17}/> 내 이름 설정</button><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDialog("connect"); }}><Users size={17}/> 기존 기록 연결</button></div>}
+        {member?.name.startsWith("방문자-") && <div className="top-actions"><DemoEntryLink className="primary-button" /><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }}><Users size={17}/> 내 이름 설정</button><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDialog("connect"); }}><Users size={17}/> 기존 기록 연결</button></div>}
       </div>
 
       {!member || accessRevoked ? <section className="empty-card"><div className="empty-icon"><Sparkles size={29}/></div><h2>{accessRevoked ? "모임 연결이 해제되었습니다" : "모임을 여는 중입니다…"}</h2>{error && <><p className="dialog-error" role="alert">{error}</p><button className="subtle-button" onClick={() => accessRevoked && !demo ? setDialog("connect") : window.location.reload()}>{accessRevoked && !demo ? "모임 다시 연결" : "다시 시도"}</button></>}</section> : <>
@@ -606,7 +607,19 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
           </section>}
           <ActivityFeed demo={demo} activities={activities.slice(0, 3)} compact loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 활동을 볼 수 있어요." : activityError}/>
           </>}
-          <div className="board-bottom"><div><strong>친구와 함께하기</strong><span>모임 코드와 링크를 공유해 같은 목표에 참여하세요.</span></div><div className="board-bottom-actions"><span className="code-label">모임 코드 {group?.inviteCode}</span><button className="subtle-button" onClick={async () => { try { await navigator.clipboard.writeText(window.location.href); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setError("복사하지 못했습니다."); } }}>{copied ? <Check size={17}/> : <Copy size={17}/>} {copied ? "복사했어요" : "링크 복사"}</button></div></div>
+          <div className="board-bottom">
+            <div><strong>{demo ? "데모 공유하기" : "친구와 함께하기"}</strong><span>{demo ? "친구가 이 링크를 열면 친구의 브라우저에 별도 복사본이 열려요." : "모임 코드와 링크를 공유해 같은 목표에 참여하세요."}</span></div>
+            <div className="board-bottom-actions">
+              {!demo && <span className="code-label">모임 코드 {group?.inviteCode}</span>}
+              <button className="subtle-button" onClick={async () => {
+                try {
+                  const shareUrl = demo ? new URL("/demo", window.location.origin).href : window.location.href;
+                  await navigator.clipboard.writeText(shareUrl);
+                  setCopied(true); window.setTimeout(() => setCopied(false), 2000);
+                } catch { setError("복사하지 못했습니다."); }
+              }}>{copied ? <Check size={17}/> : <Copy size={17}/>} {copied ? "복사했어요" : "링크 복사"}</button>
+            </div>
+          </div>
           {!demo && <div className="account-links"><button onClick={() => { setError(""); setCode(""); setNickname(""); setPin(""); setDialog("connect"); }}>다른 계정으로 연결</button><button onClick={() => { setError(""); setNewGroupName(""); setNickname(""); setPin(""); setDialog("createGroup"); }}>새 모임 만들기</button></div>}
           <p className="footer-note">일일 기록은 한국 시간 자정, 주간은 월요일, 월간은 매월 1일에 새 회차가 시작됩니다.</p>
         </>}
@@ -623,7 +636,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     {!demo && group && <GroupOwnerPanel open={ownerOpen} viewerId={member?.id ?? ""} onOpenChange={setOwnerOpen} group={group} members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} notice={board.notice?.body ?? ""} authHeaders={authHeaders} onChanged={async () => {await load(groupId, false, false);await loadActivities(groupId,true);}}/>}
     <TrashPanel open={trashOpen} onOpenChange={setTrashOpen} authHeaders={authHeaders} onChanged={async () => { await load(groupId, true, false); await loadActivities(groupId, true); }}/>
     <Dialog open={dialog !== null} onOpenChange={open => { if (!open) { setDialog(null); setPendingRecord(null); setError(""); } }}><DialogContent className="form-dialog"><DialogHeader><DialogTitle>{dialog === "connect" ? "기존 기록 연결" : dialog === "name" ? "내 이름 설정" : dialog === "createGroup" ? "새 모임 만들기" : dialog === "pin" ? "PIN 변경" : dialog === "profile" ? "내 프로필" : dialog === "record" ? quickRecordMode ? "오늘 기록" : `${recordGoal?.personName ?? "나"}의 기록` : editingSharedId || editingPersonalId ? "목표 편집" : "목표 만들기"}</DialogTitle><DialogDescription>{dialog === "connect" ? "다른 기기에서 사용하던 모임 코드·닉네임·PIN을 입력하세요." : dialog === "name" ? "닉네임과 숫자 PIN을 등록하면 모임 목표의 기록을 입력할 수 있습니다. 최대 6명까지 참여할 수 있어요." : dialog === "createGroup" ? "모임을 만든 뒤 코드로 친구를 초대할 수 있습니다." : dialog === "pin" ? "현재 PIN을 확인한 뒤 새 PIN으로 변경합니다." : dialog === "profile" ? "내 프로필 사진은 친구들의 목표 카드에도 표시됩니다." : dialog === "record" ? quickRecordMode ? `${periodLabel(today, "daily")} · 목표별로 오늘 기록한 양을 입력하세요.` : `${recordGoal?.title ?? "목표"} · ${recordGoal?.progress == null ? `목표 ${formatValue(recordGoal?.target ?? 0)} ${recordGoal?.unit ?? ""}` : `이번 회차 ${formatValue(recordGoal.progress)} / ${formatValue(recordGoal.target)} ${recordGoal.unit}`}. 실제 수행 날짜와 양을 입력하세요.` : editingSharedId ? "목표 내용과 참여자별 목표량을 수정하세요." : `${currentGroupName}에 목표를 등록합니다.`}</DialogDescription></DialogHeader>
-      {dialog === "connect" && <form onSubmit={e => { e.preventDefault(); void connectExisting(); }}><div className="demo-connect-card"><strong>공용 데모 모임</strong><p>데모 모임 코드: <b>DEMOABCD</b></p><p>별도의 정보 입력 없이 체험할 수 있습니다. 입력 내용은 다른 방문자에게도 보입니다.</p><button type="button" className="primary-button form-submit" onClick={openDemoConnection} disabled={saving}><Sparkles size={17}/> {saving ? "연결 중…" : "로그인 없이 데모 체험하기"}</button></div><label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드"/></label><label>닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)}/></label><label>개인 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} placeholder="숫자 4~12자리"/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>기존 기록 연결</button></form>}
+      {dialog === "connect" && <form onSubmit={e => { e.preventDefault(); void connectExisting(); }}><div className="demo-connect-card"><strong>데모 모임 체험하기</strong><p>로그인 없이 데모 복사본에 활동을 기록하고 달성률을 확인하세요.</p><DemoEntryLink /></div><label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드"/></label><label>닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)}/></label><label>개인 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} placeholder="숫자 4~12자리"/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>기존 기록 연결</button></form>}
       {dialog === "name" && <form onSubmit={e => { e.preventDefault(); void setGuestName(); }}><label>닉네임<input autoFocus required maxLength={20} value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="친구에게 보일 이름"/></label><label>개인 PIN (숫자 4~12자리)<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)}/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>이름 저장</button><button type="button" className="change-target" onClick={() => { setCode(group?.inviteCode ?? ""); setNickname(""); setPin(""); setDialog("connect"); }}>이미 목록에 있는 이름으로 참여하기</button></form>}
       {dialog === "createGroup" && <form onSubmit={e => { e.preventDefault(); void createGroup(); }}><label>모임 이름<input autoFocus required maxLength={40} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="예: 우리의 루틴"/></label><label>내 닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)} placeholder="예: 민준"/></label><label>개인 PIN (숫자 4~12자리)<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)}/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>모임 만들기</button></form>}
       {!demo && dialog === "profile" && member && <form onSubmit={e => { e.preventDefault(); if (!avatarFile) void saveAvatar(); }}>
