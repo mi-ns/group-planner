@@ -160,6 +160,50 @@ assert.equal(cookie, personalCookie);
 assert.equal((await (await member.GET()).json()).member.userId, regular.userId);
 console.log('PASS: the shared demo and a signed-in personal account stay isolated across concurrent requests');
 
+const demoBoardUrl = '/demo/api/board';
+const demoBoardPath = { params: Promise.resolve({ path: ['board'] }) };
+const readDemoBoard = async () => (await demoApi.GET(new Request(base + demoBoardUrl), demoBoardPath)).json();
+const demoStepsTitle = '데모 걸음 기록 테스트';
+const createDemoGoal = post(demoBoardUrl, {
+  action: 'addGoal', groupId: demo, title: demoStepsTitle, period: 'daily',
+  target: 7000, unit: '보', visibility: 'private',
+});
+assert.equal((await demoApi.POST(createDemoGoal, demoBoardPath)).status, 200, 'Regular same-origin POST still works');
+const demoGoal = (await readDemoBoard()).goals.find(g => g.userId === demoAccount.member.userId && g.title === demoStepsTitle);
+assert.ok(demoGoal);
+function demoUiPost(path, body, extraHeaders = {}) {
+  return new Request(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Planner-Demo-Board': '1', ...extraHeaders },
+    body: JSON.stringify(body),
+  });
+}
+for (const [amount, headers] of [
+  [1800, { Referer: base + '/demo', 'Sec-Fetch-Site': 'same-origin' }],
+  [3000, {}],
+]) {
+  const request = demoUiPost(demoBoardUrl, {
+    action: 'saveDayRecords', groupId: demo, userId: demoAccount.member.userId, date: today,
+    entries: [{ scope: 'personal', goalId: demoGoal.id, amount }],
+  }, headers);
+  assert.equal((await demoApi.POST(request, demoBoardPath)).status, 200);
+  const record = (await readDemoBoard()).checkins.find(c => c.goalId === demoGoal.id && c.date === today);
+  assert.equal(record?.amount, amount, 'Reloading the demo board shows the saved amount on the selected date');
+}
+for (const headers of [
+  { 'X-Planner-Demo-Board': '' },
+  { 'Content-Type': 'text/plain' },
+  { 'Sec-Fetch-Site': 'cross-site' },
+  { Referer: 'https://unrelated.example/' },
+  { Origin: 'https://unrelated.example' },
+]) {
+  assert.equal((await demoApi.POST(demoUiPost(demoBoardUrl, {}, headers), demoBoardPath)).status, 403);
+}
+const demoPostsPath = { params: Promise.resolve({ path: ['posts'] }) };
+assert.equal((await board.POST(demoUiPost('/api/board', {}))).status, 403);
+assert.equal((await demoApi.POST(demoUiPost('/demo/api/posts', {}), demoPostsPath)).status, 403);
+assert.equal(cookie, personalCookie);
+console.log('PASS: demo daily steps persist with or without browser origin metadata; other routes retain their origin checks');
+
 let r = await board.POST(post('/api/board', { action: 'addGoal', groupId: regular.groupId, title: '테스트 러닝', period: 'daily', target: 2.5, unit: 'km', visibility: 'private' }));
 assert.equal(r.status, 200);
 const goal = (await (await getBoard()).json()).goals[0];

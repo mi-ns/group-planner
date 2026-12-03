@@ -1,4 +1,5 @@
 import { env } from "@/lib/runtime";
+import { DEMO_BOARD_HEADER } from "@/lib/planner-path";
 import { cookies, headers } from "next/headers";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -63,13 +64,32 @@ export async function clearMemberSession() {
   (await cookies()).delete(COOKIE);
 }
 
-export async function sameOrigin(request: Request) {
+export async function sameOrigin(request: Request, publicDemo = Boolean(publicDemoSession.getStore())) {
   const origin = request.headers.get("origin");
-  if (!origin) return false;
-  // Next.js can represent the internal server URL as localhost. Compare the
-  // browser origin against the incoming host, using Vercel's trusted proxy host.
+  // Next.js may use an internal server URL behind Vercel.
   const url = new URL(request.url);
   const host = (process.env.VERCEL ? request.headers.get("x-forwarded-host") : null) || request.headers.get("host") || url.host;
-  const protocol = process.env.VERCEL ? "https:" : url.protocol;
-  return origin === `${protocol}//${host}`;
+  const expected = `${process.env.VERCEL ? "https:" : url.protocol}//${host}`;
+  if (origin === expected) return true;
+
+  // Only the public demo board accepts the UI's non-safelisted AJAX header.
+  // Its API does not grant cross-origin preflights; a browser form cannot set this header.
+  if (!publicDemo || request.method !== "POST" || url.pathname !== "/demo/api/board") return false;
+  if (request.headers.get(DEMO_BOARD_HEADER) !== "1") return false;
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return false;
+
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin") return false;
+
+  const trusted = new Set([expected]);
+  if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    trusted.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
+  if (origin && origin !== "null" && !trusted.has(origin)) return false;
+  const referer = request.headers.get("referer");
+  if (referer) {
+    try { return trusted.has(new URL(referer).origin); }
+    catch { return false; }
+  }
+  return origin !== "null" || site === "same-origin";
 }

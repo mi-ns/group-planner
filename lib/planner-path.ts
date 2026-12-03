@@ -1,3 +1,5 @@
+export const DEMO_BOARD_HEADER = "X-Planner-Demo-Board";
+
 const demoPath = /^\/demo(?:\/|$)/;
 const plannerRoute = /^\/(?:api|activity|analysis|calendar|achievements|watch-link)(?:[/?#]|$)/;
 

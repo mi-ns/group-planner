@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { plannerPath } from "@/lib/planner-path";
+import { DEMO_BOARD_HEADER, plannerPath } from "@/lib/planner-path";
 import loginStyles from "./login.module.css";
 import { ArrowRight, Bell, Camera, Check, Copy, LockKeyhole, Pencil, Plus, RotateCw, Sparkles, Trash2, Users, X, Megaphone, Crown } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -274,11 +274,22 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
   }, [member, groupId, load]);
 
+  function postBoard(payload: Record<string, unknown>) {
+    const headers: Record<string, string> = { ...authHeaders(), "Content-Type": "application/json" };
+    if (demo) headers[DEMO_BOARD_HEADER] = "1";
+    return fetch(plannerPath("/api/board", demo), {
+      method: "POST",
+      mode: "same-origin",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
+
   async function act(payload: Record<string, unknown>) {
     if (saving) return false;
     setSaving(true); setError("");
     try {
-      const response = await fetch(plannerPath("/api/board", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const response = await postBoard(payload);
       const data = await readApiResponse(response) as Board & { error?: string; groupId?: string };
       if (!response.ok) throw new Error(data.error);
       if (data.groupId && data.groupId !== groupId) { setGroupId(data.groupId); }
@@ -410,7 +421,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     if (!Number.isFinite(recordAmount) || recordAmount <= 0 || recordAmount > 100000 || Math.abs(recordAmount * 1000 - Math.round(recordAmount * 1000)) > 1e-7) { setError("기록한 양은 0보다 큰 숫자로 소수 셋째 자리까지 입력해 주세요."); return; }
     setSaving(true); setError("");
     try {
-      const response = await fetch(plannerPath("/api/board", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: goal.scope === "shared" ? "setSharedRecord" : "setPersonalRecord", groupId, goalId: goal.id, userId: goal.userId, date: savedDate, amount: recordAmount }) });
+      const response = await postBoard({ action: goal.scope === "shared" ? "setSharedRecord" : "setPersonalRecord", groupId, goalId: goal.id, userId: goal.userId, date: savedDate, amount: recordAmount });
       const data = await readApiResponse(response) as { error?: string };
       if (!response.ok) throw new Error(data.error || "기록을 저장하지 못했습니다.");
       setSelectedDate(savedDate); setCalendarMonth(savedDate.slice(0, 7)); setDialog(null);

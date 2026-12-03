@@ -44,7 +44,7 @@ async function dispatch(request: Request, context: RouteContext) {
   if (!handler) {
     return failure("공용 데모에서 제공하지 않는 작업입니다.", 405, { Allow: Object.keys(handlers).join(", ") });
   }
-  if (method !== "GET" && !await sameOrigin(request)) return failure("요청 출처를 확인해 주세요.", 403);
+  if (method !== "GET" && !await sameOrigin(request, true)) return failure("요청 출처를 확인해 주세요.", 403);
   // Device submissions use their own bearer credentials on the regular Shortcut API.
   if (path === "watch-link" && request.headers.has("authorization")) {
     return failure("기기 데이터는 단축어 전용 주소로 전송해 주세요.", 403);
