@@ -70,18 +70,19 @@ export async function secureShowcaseAccess(tx, {
     const member = [sourceGroup, row.user_id];
     const provenRetired = Boolean(retiredPin && pinHash(retiredPin, row.pin_salt) === row.pin_hash);
     const owner = row.user_id === row.owner_id && row.kicked_at === null && row.blocked_at === null;
+    const recoverOwner = provenRetired && owner && validAdminPin;
     let salt = row.pin_salt;
     let verifier = showcaseVerifier(sourceGroup, row.user_id, row.pin_hash);
     if (provenRetired && !owner) {
       verifier = disabledPinHash;
-    } else if (provenRetired && validAdminPin) {
+    } else if (recoverOwner) {
       salt = randomBytes(16).toString('hex');
       verifier = showcaseVerifier(sourceGroup, row.user_id, pinHash(adminPin, salt));
     }
 
     updatedRows.push(statements.length);
     statements.push({
-      sql: `UPDATE member_credentials SET pin_salt=?, pin_hash=?
+      sql: `UPDATE member_credentials SET pin_salt=?, pin_hash=?${recoverOwner ? ', failed_attempts=0, locked_until=NULL' : ''}
         WHERE group_id=? AND user_id=? AND pin_salt=? AND pin_hash=?
         AND EXISTS (SELECT 1 FROM groups WHERE id=? AND owner_id IS ?)`,
       args: [salt, verifier, ...member, row.pin_salt, row.pin_hash, sourceGroup, row.owner_id],
