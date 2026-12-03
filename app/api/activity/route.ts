@@ -1,5 +1,6 @@
 import { env } from "@/lib/runtime";
 import { getMemberSession, memberPhotoUrl, sameOrigin } from "@/app/member-auth";
+import { captureDemoFailure } from "@/lib/demo-record-diagnostics";
 
 export const dynamic = "force-dynamic";
 const DB = env.DB!;
@@ -31,7 +32,10 @@ export async function GET(request: Request) {
       LEFT JOIN activity_media a ON a.scope = 'personal' AND a.goal_id = c.goal_id AND a.user_id = g.user_id AND a.date = c.date WHERE g.deleted_at IS NULL AND g.group_id = ? AND g.visibility = 'group'
     ) ORDER BY createdAt DESC LIMIT ?`).bind(member.groupId, member.groupId, limit).all<Activity>();
     return json({ activities: rows.results.map(({ photoKey, ...row }) => ({ ...row, hasPhoto: !!photoKey, photoUrl: photoKey ? memberPhotoUrl(`/api/activity/photo?scope=${row.scope}&goalId=${encodeURIComponent(row.goalId)}&userId=${encodeURIComponent(row.userId)}&date=${row.date}`) : null })) });
-  } catch (error) { console.error("Activity load failed", error); return json({ error: "활동을 불러오지 못했습니다." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("activity-read", error)) console.error("Activity load failed", error);
+    return json({ error: "활동을 불러오지 못했습니다." }, 503);
+  }
 }
 
 export async function POST(request: Request) {
@@ -56,7 +60,10 @@ export async function POST(request: Request) {
     } catch (error) { await BUCKET.delete(key); throw error; }
     if (old?.photoKey) await BUCKET.delete(old.photoKey).catch(error => console.error("Old activity photo cleanup failed", error));
     return json({ ok: true });
-  } catch (error) { console.error("Activity upload failed", error); return json({ error: "사진을 저장하지 못했습니다. 다시 시도해 주세요." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("activity-upload", error)) console.error("Activity upload failed", error);
+    return json({ error: "사진을 저장하지 못했습니다. 다시 시도해 주세요." }, 503);
+  }
 }
 
 export async function DELETE(request: Request) {
@@ -70,5 +77,8 @@ export async function DELETE(request: Request) {
     await DB.prepare("DELETE FROM activity_media WHERE scope = ? AND goal_id = ? AND user_id = ? AND date = ?").bind(scope, goalId, userId, date).run();
     if (old?.photoKey) await BUCKET.delete(old.photoKey).catch(error => console.error("Activity photo cleanup failed", error));
     return json({ ok: true });
-  } catch (error) { console.error("Activity photo delete failed", error); return json({ error: "사진을 삭제하지 못했습니다." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("activity-delete", error)) console.error("Activity photo delete failed", error);
+    return json({ error: "사진을 삭제하지 못했습니다." }, 503);
+  }
 }

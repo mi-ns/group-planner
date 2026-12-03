@@ -10,7 +10,7 @@ import * as trash from "@/app/api/trash/route";
 import * as watchLink from "@/app/api/watch-link/route";
 import { getPublicDemoMember } from "@/app/demo-group";
 import { sameOrigin, withPublicDemoSession, type MemberSession } from "@/app/member-auth";
-import { recordDemoFailure } from "@/lib/demo-record-diagnostics";
+import { withDemoDiagnostics } from "@/lib/demo-record-diagnostics";
 import { verifyDemoRecordTicket } from "@/lib/demo-record-ticket";
 import { Buffer } from "node:buffer";
 
@@ -79,7 +79,7 @@ async function readTicketBody(request: Request): Promise<RecordBody | null> {
   }
 }
 
-async function publicApi(request: Request, path: string) {
+async function publicApi(request: Request, path: string, at: (stage: string) => void) {
   const handlers = routes.get(path);
   if (!handlers) return failure("공용 데모에서 제공하지 않는 기능입니다.", 404);
 
@@ -89,13 +89,13 @@ async function publicApi(request: Request, path: string) {
     return failure("공용 데모에서 제공하지 않는 작업입니다.", 405, { Allow: Object.keys(handlers).join(", ") });
   }
   const boardSave = path === "board" && method === "POST";
+  at("origin");
   const originApproved = method === "GET" || await sameOrigin(request, true);
   let body: RecordBody | null = null;
   if (!originApproved) {
-    if (!boardSave) return failure("요청 출처를 확인해 주세요.", 403);
-    body = await readTicketBody(request);
+    if (boardSave) body = await readTicketBody(request);
     if (!body || body._demoRecordTicket === undefined) {
-      return failure("요청 출처를 확인해 주세요.", 403, {}, "DEMO_ORIGIN");
+      return failure("요청 출처를 확인하지 못했습니다. 브라우저에서 공용 데모 주소를 직접 연 뒤 다시 시도해 주세요.", 403, {}, "DEMO_ORIGIN");
     }
   }
   // Device submissions use their own bearer credentials on the regular Shortcut API.
@@ -103,10 +103,12 @@ async function publicApi(request: Request, path: string) {
     return failure("기기 데이터는 단축어 전용 주소로 전송해 주세요.", 403);
   }
 
+  at("demo.member");
   const user = await getPublicDemoMember();
   if (!user) return failure("시연 계정을 사용할 수 없습니다.", 403);
 
   if (body) {
+    at("ticket.verify");
     if (!isSelfRecord(body, user)) {
       return failure("공용 데모 계정 본인의 기록만 저장할 수 있습니다.", 403, {}, "DEMO_RECORD_SCOPE");
     }
@@ -119,6 +121,7 @@ async function publicApi(request: Request, path: string) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
   }
+  at("handler");
   const response = await withPublicDemoSession(user, () => handler(request), boardSave ? request : undefined);
   response.headers.set("Cache-Control", "private, no-store");
   return response;
@@ -126,14 +129,13 @@ async function publicApi(request: Request, path: string) {
 
 async function dispatch(request: Request, context: RouteContext) {
   const path = (await context.params).path.join("/");
-  if (path !== "board" || request.method !== "POST") return publicApi(request, path);
-  let response: Response;
-  try {
-    response = await publicApi(request, path);
-  } catch {
-    response = failure("기록을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", 503, {}, "DEMO_RECORD_UNAVAILABLE");
-  }
-  return response.ok ? response : recordDemoFailure(request, response);
+  const boardSave = path === "board" && request.method === "POST";
+  return withDemoDiagnostics(request, routes.has(path) ? path : "unknown",
+    at => publicApi(request, path, at),
+    () => boardSave
+      ? failure("기록을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", 503, {}, "DEMO_RECORD_UNAVAILABLE")
+      : failure("공용 데모 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.", 500),
+  );
 }
 
 export { dispatch as GET, dispatch as POST, dispatch as PUT, dispatch as PATCH, dispatch as DELETE };

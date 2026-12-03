@@ -74,12 +74,8 @@ export async function sameOrigin(request: Request, publicDemo = Boolean(publicDe
   const expected = `${process.env.VERCEL ? "https:" : url.protocol}//${host}`;
   if (origin === expected) return true;
 
-  // Only the public demo board accepts the UI's non-safelisted AJAX header.
-  // Its API does not grant cross-origin preflights; a browser form cannot set this header.
-  if (!publicDemo || request.method !== "POST" || url.pathname !== "/demo/api/board") return false;
-  if (request.headers.get(DEMO_BOARD_HEADER) !== "1") return false;
-  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return false;
-
+  // Only allowlisted demo handlers enter this branch; private APIs retain the strict origin check.
+  if (!publicDemo || !url.pathname.startsWith("/demo/api/")) return false;
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin") return false;
 
@@ -87,11 +83,22 @@ export async function sameOrigin(request: Request, publicDemo = Boolean(publicDe
   if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
     trusted.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
   }
-  if (origin && origin !== "null" && !trusted.has(origin)) return false;
+  const sourceOrigin = origin && origin !== "null" ? origin : null;
+  if (sourceOrigin && !trusted.has(sourceOrigin)) return false;
   const referer = request.headers.get("referer");
   if (referer) {
-    try { return trusted.has(new URL(referer).origin); }
+    try {
+      const source = new URL(referer);
+      return (source.protocol === "https:" || source.protocol === "http:") &&
+        trusted.has(source.origin) && (!sourceOrigin || source.origin === sourceOrigin);
+    }
     catch { return false; }
   }
+  if (sourceOrigin) return true;
+
+  // Preserve the board UI's existing marked JSON fallback when explicit source evidence is missing.
+  if (request.method !== "POST" || url.pathname !== "/demo/api/board") return false;
+  if (request.headers.get(DEMO_BOARD_HEADER) !== "1") return false;
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return false;
   return origin !== "null" || site === "same-origin";
 }

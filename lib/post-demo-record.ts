@@ -62,6 +62,6 @@ export async function postDemoRecord(payload: Record<string, unknown>, headers: 
     }
     const message = failure.error || "기록을 저장하지 못했습니다.";
     const id = failure.requestId || response.headers.get("x-request-id");
-    throw new Error(id ? `${message} (문의 번호 ${id})` : message);
+    throw new Error(id && !message.includes(id) ? `${message} (문의 번호 ${id})` : message);
   }
 }

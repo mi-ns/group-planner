@@ -108,8 +108,12 @@ Vercel·Turso·Blob의 사용량 한도와 요금은 각 계정에서 확인하�
 
 공식 문서: [Vercel Next.js](https://vercel.com/docs/frameworks/full-stack/nextjs), [Vercel Blob](https://vercel.com/docs/vercel-blob), [Turso](https://docs.turso.tech/).
 
-### 데모 기록 저장 문의
+### 공용 데모 오류 문의
 
-데모의 기록 저장 오류에 표시된 **문의 번호**로 Vercel의 그룹 플래너 프로젝트에서 Runtime Logs를 검색합니다. `[demo-board-save-failed]` 항목의 `requestId`가 같은 기록에서 응답 상태, 거절 사유, 브라우저가 전달한 출처 정보의 유무와 일치 여부를 확인할 수 있습니다. 목록에서 당시 배포와 발생 시간을 함께 확인하세요.
+화면의 **문의 번호**를 그룹 플래너의 Vercel Runtime Logs에서 검색합니다. `requestId`가 같은 항목에서 경로, 실패 단계(`stage`), 오류 분류(`cause`)를 확인합니다. `db_schema`는 필요한 테이블이나 열을 찾지 못한 경우이므로 당시 배포의 마이그레이션 이력을 확인합니다. `unknown_error`는 원인을 분류할 수 없었다는 뜻입니다. AI 생성 중 오류를 만나 기본 리포트를 제공한 경우에는 `[demo-api-recovered]`로 기록됩니다.
 
 서버가 응답하기 전에 연결이 끊기면 화면에 저장 여부를 확인할 수 없다는 안내가 나옵니다. 입력값을 유지하고 있으므로 연결이 돌아오면 해당 날짜의 기록을 확인한 뒤 다시 저장할 수 있습니다.
+
+게시물·댓글·응원, 목표·스탬프·휴지통, 주간 리포트, 단축어 연결은 `npm run build` 후 `node scripts/test-demo-workflows.mjs`로 검증합니다. 두 번의 실행은 각각 새 로컬 SQLite에 같은 예시 데이터를 만들고, 테스트가 끝나면 그 복사본을 지웁니다. 공개된 `/demo`의 기존 기록과 단축어 연결은 계속 사용할 수 있습니다.
+
+직접 눌러볼 때는 `node scripts/test-demo-workflows.mjs --serve`를 실행해 출력된 로컬 주소를 엽니다. 운영 서비스에서 사용 중인 키를 복사하지 않으므로 이 복사본의 주간 리포트는 기록 기반으로 생성됩니다. `Ctrl+C`로 종료한 뒤 다시 실행하면 처음 상태로 돌아갑니다.

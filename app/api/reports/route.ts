@@ -4,6 +4,7 @@ import { env } from "@/lib/runtime";
 import { buildReportFacts, reportWindow, ruleReport, validReportDate, type GroupReport, type ReportRange } from "@/lib/group-report";
 import { generateReportWriting, reportFailureNotice, reportModelInput, REPORT_MODEL, REPORT_VERSION, validateReportWriting } from "@/lib/report-ai";
 import { loadReportSource } from "@/lib/report-source";
+import { captureDemoFailure } from "@/lib/demo-record-diagnostics";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -59,14 +60,17 @@ export async function POST(request: Request) {
         ]);
         return json({ facts, writing, mode: "ai", generatedAt, cached: false } satisfies GroupReport);
       } catch (error) {
+        captureDemoFailure("reports-generate", error);
         await DB.prepare("UPDATE group_report_attempts SET status = 'failed' WHERE id = ?").bind(id).run();
         return fallback(reportFailureNotice(error));
       }
-    } catch {
+    } catch (error) {
+      captureDemoFailure("reports-cache", error);
       // A missing cache migration must not trigger an unlimited paid API path.
       return fallback("AI 리포트를 준비 중입니다. 기본 리포트는 바로 확인할 수 있습니다.");
     }
-  } catch {
+  } catch (error) {
+    captureDemoFailure("reports-read", error);
     return json({ error: "리포트를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);
   }
 }

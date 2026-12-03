@@ -1,6 +1,7 @@
 import { env } from "@/lib/runtime";
 import { memberPhotoUrl, sameOrigin } from "@/app/member-auth";
 import { postDb as DB, postMember, postVisibility, visiblePost } from "@/lib/posts-server";
+import { captureDemoFailure } from "@/lib/demo-record-diagnostics";
 
 export const dynamic = "force-dynamic";
 const json = (value: unknown, status = 200) => Response.json(value, { status });
@@ -24,7 +25,10 @@ export async function GET(request: Request) {
       ORDER BY p.created_at DESC, p.id DESC LIMIT 31`).bind(member.userId, member.groupId, author, author, before, before, before, beforeId).all<Record<string, unknown>>();
     const more = rows.results.length > 30, page = rows.results.slice(0, 30);
     return json({ activities: page.map(({ photoKey, ...row }) => ({ ...row, cheered: !!row.cheered, photoUrl: photoKey ? memberPhotoUrl(`/api/posts/photo?id=${row.id}${row.updatedAt ? `&v=${encodeURIComponent(String(row.updatedAt))}` : ""}`) : null })), nextCursor: more ? `${page.at(-1)?.createdAt}|${page.at(-1)?.id}` : null });
-  } catch (error) { console.error("Posts load failed", error); return json({ error: "게시물을 불러오지 못했습니다." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("posts-read", error)) console.error("Posts load failed", error);
+    return json({ error: "게시물을 불러오지 못했습니다." }, 503);
+  }
 }
 
 export async function POST(request: Request) {
@@ -72,7 +76,8 @@ export async function POST(request: Request) {
     return json({ ok: true, id });
   } catch (error) {
     if (photoKey) await env.BUCKET!.delete(photoKey).catch(() => {});
-    console.error("Post create failed", error); return json({ error: "게시물을 올리지 못했습니다. 입력 내용은 유지됩니다." }, 503);
+    if (!captureDemoFailure("posts-create", error)) console.error("Post create failed", error);
+    return json({ error: "게시물을 올리지 못했습니다. 입력 내용은 유지됩니다." }, 503);
   }
 }
 
@@ -86,7 +91,10 @@ export async function PATCH(request: Request) {
     await DB.prepare(existing ? "DELETE FROM post_reactions WHERE post_id = ? AND user_id = ?" : "INSERT OR IGNORE INTO post_reactions (post_id, user_id) VALUES (?, ?)").bind(id, member.userId).run();
     const state = await DB.prepare("SELECT COUNT(*) AS cheers, EXISTS(SELECT 1 FROM post_reactions WHERE post_id = ? AND user_id = ?) AS cheered FROM post_reactions WHERE post_id = ?").bind(id, member.userId, id).first<{ cheers: number; cheered: number }>();
     return json({ ok: true, cheers: state?.cheers ?? 0, cheered: !!state?.cheered });
-  } catch (error) { console.error("Reaction failed", error); return json({ error: "응원을 저장하지 못했습니다." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("posts-reaction", error)) console.error("Reaction failed", error);
+    return json({ error: "응원을 저장하지 못했습니다." }, 503);
+  }
 }
 
 export async function DELETE(request: Request) {
@@ -98,7 +106,10 @@ export async function DELETE(request: Request) {
     if (!post) return json({ error: "내 게시물만 삭제할 수 있습니다." }, 403);
     await DB.prepare("UPDATE posts SET deleted_at = ? WHERE id = ? AND group_id = ? AND user_id = ? AND deleted_at IS NULL").bind(new Date().toISOString(), id, member.groupId, member.userId).run();
     return json({ ok: true });
-  } catch (error) { console.error("Post delete failed", error); return json({ error: "게시물을 삭제하지 못했습니다." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("posts-delete", error)) console.error("Post delete failed", error);
+    return json({ error: "게시물을 삭제하지 못했습니다." }, 503);
+  }
 }
 
 export async function PUT(request: Request) {
@@ -134,6 +145,7 @@ export async function PUT(request: Request) {
     return json({ ok: true, body, updatedAt, photoUrl: nextKey ? memberPhotoUrl(`/api/posts/photo?id=${id}&v=${encodeURIComponent(updatedAt)}`) : null });
   } catch (error) {
     if (photoKey) await env.BUCKET!.delete(photoKey).catch(() => {});
-    console.error("Post edit failed", error); return json({ error: "수정하지 못했습니다. 입력 내용은 유지됩니다." }, 503);
+    if (!captureDemoFailure("posts-edit", error)) console.error("Post edit failed", error);
+    return json({ error: "수정하지 못했습니다. 입력 내용은 유지됩니다." }, 503);
   }
 }

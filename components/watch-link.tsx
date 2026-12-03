@@ -1,10 +1,17 @@
 'use client';
 import { plannerPath } from "@/lib/planner-path";
+import { readApiResponse } from '@/lib/api-response';
 import { useEffect, useState } from 'react';
 import { healthMetrics, type HealthMetricId } from '@/lib/health-metrics';
 type Destination = {scope:'personal'|'shared';goalId:string};
 const destinationKey=(d?:Destination)=>d?d.scope+':'+d.goalId:'';
 type Status = { mode:'preview'|'live'; stepsDestination?:Destination; stepsOptions?: (Destination & {title:string})[]; reason?:string; publicDemo?:boolean; name?:string; linked:boolean; goalId?:string; expires?:string; goals:{id:string;title:string}[] };
+async function loadWatchStatus(publicDemo: boolean): Promise<Status> {
+  const response = await fetch(plannerPath('/api/watch-link', publicDemo), {cache:'no-store'});
+  const data = await readApiResponse<Status & {error?: string}>(response);
+  if (!response.ok) throw new Error(data.error || '연결 상태를 불러오지 못했습니다.');
+  return data;
+}
 export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean }) {
   const [metricId,setMetricId]=useState<HealthMetricId>('steps');
   const metric=healthMetrics.find(m=>m.id===metricId)!;
@@ -17,12 +24,10 @@ export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean
   const [goalId,setGoalId]=useState('');
   const [stepsKey,setStepsKey]=useState('');
   async function refresh() {
-    const r=await fetch(plannerPath('/api/watch-link', publicDemo),{cache:'no-store'});
-    if(!r.ok) throw Error('연결 상태를 불러오지 못했습니다.');
-    const s:Status=await r.json(); setStatus(s); setGoalId(s.goalId||'');setStepsKey(destinationKey(s.stepsDestination));
+    const s=await loadWatchStatus(publicDemo); setStatus(s); setGoalId(s.goalId||'');setStepsKey(destinationKey(s.stepsDestination));
   }
   useEffect(()=>{let active=true;
-    fetch(plannerPath('/api/watch-link', publicDemo),{cache:'no-store'}).then(async r=>{if(!r.ok)throw Error();return r.json();}).then((s:Status)=>{if(active){setStatus(s);setGoalId(s.goalId||'');setStepsKey(destinationKey(s.stepsDestination));}}).catch(()=>{if(active)setMessage('상태를 불러오지 못했습니다. 새로고침해 주세요.');});
+    loadWatchStatus(publicDemo).then(s=>{if(active){setStatus(s);setGoalId(s.goalId||'');setStepsKey(destinationKey(s.stepsDestination));}}).catch(error=>{if(active)setMessage(error instanceof Error ? error.message : '상태를 불러오지 못했습니다. 새로고침해 주세요.');});
     return()=>{active=false;};
   },[publicDemo]);
   const demo=preview||status?.mode==='preview';

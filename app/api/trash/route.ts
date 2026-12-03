@@ -1,6 +1,7 @@
 import { env } from "@/lib/runtime";
 import { sameOrigin } from "@/app/member-auth";
 import { postDb as DB, postMember } from "@/lib/posts-server";
+import { captureDemoFailure } from "@/lib/demo-record-diagnostics";
 export const dynamic = "force-dynamic";
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 type Kind = "shared" | "personal" | "post";
@@ -17,7 +18,10 @@ export async function GET() {
       SELECT 'post' AS kind, id, CASE WHEN body <> '' THEN substr(body, 1, 80) ELSE '사진 게시물' END AS title, '내 게시물' AS detail, deleted_at AS deletedAt FROM posts WHERE group_id = ? AND user_id = ? AND deleted_at IS NOT NULL
     ) ORDER BY deletedAt DESC`).bind(member.groupId, member.groupId, member.userId, member.groupId, member.userId).all();
     return json({ items: items.results });
-  } catch (error) { console.error("Trash load failed", error); return json({ error: "휴지통을 불러오지 못했습니다." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("trash-read", error)) console.error("Trash load failed", error);
+    return json({ error: "휴지통을 불러오지 못했습니다." }, 503);
+  }
 }
 
 export async function POST(request: Request) {
@@ -69,5 +73,8 @@ export async function POST(request: Request) {
       if (results.at(-1)?.meta.changes) await Promise.all(keys.map(key => env.BUCKET!.delete(key).catch(error => console.error("Trash photo cleanup failed", error))));
     }
     return json({ ok: true });
-  } catch (error) { console.error("Trash action failed", error); return json({ error: "처리하지 못했습니다. 새로고침 후 남은 항목을 확인해 주세요." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("trash-write", error)) console.error("Trash action failed", error);
+    return json({ error: "처리하지 못했습니다. 새로고침 후 남은 항목을 확인해 주세요." }, 503);
+  }
 }

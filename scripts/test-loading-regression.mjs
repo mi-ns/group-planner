@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { SourceTextModule, SyntheticModule, createContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
+import { inspect } from 'node:util';
 import ts from 'typescript';
 import * as zod from 'zod';
 
@@ -159,6 +160,77 @@ assert.equal((await demoApi.POST(post('/demo/api/member', { action: 'logout' }),
 assert.equal(cookie, personalCookie);
 assert.equal((await (await member.GET()).json()).member.userId, regular.userId);
 console.log('PASS: the shared demo and a signed-in personal account stay isolated across concurrent requests');
+
+// Exercise the real demo dispatcher and its handlers with ordinary same-origin requests.
+const diagnostics = [];
+const originalConsole = context.console;
+const originalPrepare = db.prepare;
+const privateMarker = 'synthetic-private-diagnostic-data';
+context.console = {
+  ...originalConsole,
+  warn: (...args) => diagnostics.push(args),
+  error: (...args) => diagnostics.push(args),
+};
+function mockDatabaseFault(queryPattern, error) {
+  db.prepare = (query, ...args) => {
+    if (queryPattern.test(query)) throw error;
+    return originalPrepare(query, ...args);
+  };
+}
+async function checkDemoFailure(path, body, expected) {
+  const route = { params: Promise.resolve({ path: [path] }) };
+  const response = await demoApi.POST(post('/demo/api/' + path, body), route);
+  assert.equal(response.status, expected.status);
+  const payload = await response.json();
+  assert.match(payload.requestId, /^[0-9a-f-]{36}$/i);
+  assert.equal(response.headers.get('x-request-id'), payload.requestId);
+  assert.ok(payload.error.includes('문의 번호 ' + payload.requestId));
+  const correlated = diagnostics.filter(([, entry]) => entry?.requestId === payload.requestId);
+  assert.equal(correlated.length, 1, 'One sanitized diagnostic per failed request');
+  const [[prefix, entry]] = correlated;
+  assert.equal(prefix, path === 'board' ? '[demo-board-save-failed]' : '[demo-api-failed]');
+  assert.equal(entry.requestId, payload.requestId);
+  assert.equal(entry.status, expected.status);
+  assert.equal(entry.method, 'POST');
+  assert.equal(entry.route, path);
+  assert.equal(entry.stage, expected.stage);
+  assert.equal(entry.cause, expected.cause);
+  assert.ok(!inspect([diagnostics, payload], { depth: null }).includes(privateMarker), 'Raw error or input was exposed');
+  return payload.requestId;
+}
+try {
+  const publicRecord = {
+    action: 'setSharedRecord', groupId: demo, goalId: demo + '-shared-0',
+    userId: demoAccount.member.userId, date: today, amount: 15,
+  };
+  mockDatabaseFault(/INSERT INTO shared_checkins/i,
+    Object.assign(new Error('SQLITE_ERROR: no such table: ' + privateMarker), { code: 'SQLITE_ERROR' }));
+  const [boardId, validationId] = await Promise.all([
+    checkDemoFailure('board', publicRecord, { status: 503, stage: 'board-write', cause: 'db_schema' }),
+    checkDemoFailure('reports', { groupId: demo, range: privateMarker, anchor: 'bad-date' }, {
+      status: 400, stage: 'handler', cause: 'rejected',
+    }),
+  ]);
+  assert.notEqual(boardId, validationId, 'Concurrent failures retain separate diagnostic contexts');
+
+  mockDatabaseFault(/FROM members m JOIN groups g/i,
+    Object.assign(new Error('Connection lost to ' + privateMarker), { code: 'ECONNRESET' }));
+  await checkDemoFailure('reports', {}, { status: 500, stage: 'demo.member', cause: 'ECONNRESET' });
+
+  db.prepare = originalPrepare;
+  const success = await demoApi.GET(new Request(base + '/demo/api/member'), demoMemberPath);
+  assert.equal((await success.json()).member.userId, demoAccount.member.userId);
+  assert.equal(success.headers.get('x-request-id'), null);
+  const regularFailure = await getBoard('?month=bad-date');
+  assert.equal(regularFailure.status, 400);
+  assert.equal(regularFailure.headers.get('x-request-id'), null);
+  assert.equal((await regularFailure.json()).requestId, undefined);
+  assert.equal(diagnostics.length, 3, 'Only the three failed public requests should be logged');
+} finally {
+  db.prepare = originalPrepare;
+  context.console = originalConsole;
+}
+console.log('PASS: public demo support IDs correlate safe causes for schema, connection and validation failures; private requests and successes stay unchanged');
 
 const demoBoardUrl = '/demo/api/board';
 const demoBoardPath = { params: Promise.resolve({ path: ['board'] }) };

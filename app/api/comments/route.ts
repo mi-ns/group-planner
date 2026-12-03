@@ -1,5 +1,6 @@
 import { sameOrigin } from "@/app/member-auth";
 import { postDb as DB, postMember, visiblePost } from "@/lib/posts-server";
+import { captureDemoFailure } from "@/lib/demo-record-diagnostics";
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -12,7 +13,10 @@ export async function GET(request: Request) {
     const comments = rows.results.slice(0, 30);
     const count = await DB.prepare("SELECT COUNT(*) AS count FROM post_comments WHERE post_id = ?").bind(postId).first<{count: number}>();
     return json({ comments, count: count?.count ?? 0, nextCursor: rows.results.length > 30 ? `${comments.at(-1)?.createdAt}|${comments.at(-1)?.id}` : null });
-  } catch (error) { console.error(error); return json({ error: "댓글을 불러오지 못했습니다." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("comments-read", error)) console.error(error);
+    return json({ error: "댓글을 불러오지 못했습니다." }, 503);
+  }
 }
 async function mutate(request: Request, method: string) {
   if (!await sameOrigin(request)) return json({ error: "잘못된 요청입니다." }, 403);
@@ -34,7 +38,10 @@ async function mutate(request: Request, method: string) {
     const comment = method === "DELETE" ? null : await DB.prepare("SELECT c.id, c.user_id AS userId, c.body, c.created_at AS createdAt, c.updated_at AS updatedAt, m.name, m.avatar FROM post_comments c JOIN members m ON m.user_id = c.user_id AND m.group_id = ? WHERE c.id = ? AND c.post_id = ?").bind(member.groupId, data.id, data.postId).first();
     const count = await DB.prepare("SELECT COUNT(*) AS count FROM post_comments WHERE post_id = ?").bind(data.postId).first<{count:number}>();
     return json({ ok: true, comment, count: count?.count ?? 0 });
-  } catch (error) { console.error(error); return json({ error: "댓글을 저장하지 못했습니다. 다시 시도해 주세요." }, 503); }
+  } catch (error) {
+    if (!captureDemoFailure("comments-write", error)) console.error(error);
+    return json({ error: "댓글을 저장하지 못했습니다. 다시 시도해 주세요." }, 503);
+  }
 }
 export const POST = (r: Request) => mutate(r, "POST");
 export const PATCH = (r: Request) => mutate(r, "PATCH");

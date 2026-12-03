@@ -1,6 +1,7 @@
 import { env } from "@/lib/runtime";
 import { getBoardForMember, todayKst } from "@/lib/board-data";
 import { getMemberSession, sameOrigin } from "@/app/member-auth";
+import { captureDemoFailure } from "@/lib/demo-record-diagnostics";
 
 export const dynamic = "force-dynamic";
 const DB = env.DB!;
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
     if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "달력 월을 확인해 주세요." }, 400);
     return json(await getBoardForMember(user, month || undefined, params.get("history") === "all"));
   } catch (error) {
-    console.error("Board load failed", error);
+    if (!captureDemoFailure("board-read", error)) console.error("Board load failed", error);
     return json({ error: "현황을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);
   }
 }
@@ -258,7 +259,7 @@ export async function POST(request: Request) {
     }
     return json({ error: "지원하지 않는 작업입니다." }, 400);
   } catch (error) {
-    console.error("Board action failed", error);
+    if (!captureDemoFailure("board-write", error)) console.error("Board action failed", error);
     return json({ error: "저장하지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);
   }
 }
