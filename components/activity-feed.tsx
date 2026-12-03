@@ -1,4 +1,5 @@
 "use client";
+import { demoClientRequest } from "@/lib/demo-client-request";
 import { plannerPath } from "@/lib/planner-path";
 
 import { useEffect, useRef, useState } from "react";
@@ -47,7 +48,7 @@ export default function ActivityFeed({ demo = false, members = [], selectedAutho
       const form = new FormData(); form.set("id", draftId.current); form.set("body", body); form.set("date", date);
       if (photo) form.set("photo", photo);
       if (selected) { form.set("scope", selected.scope); form.set("goalId", selected.id); form.set("amount", amount); }
-      const response = await fetch(plannerPath("/api/posts"), { method: "POST", headers: authHeaders(), body: form });
+      const response = await demoClientRequest(plannerPath("/api/posts"), { method: "POST", headers: authHeaders(), body: form });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || "게시물을 올리지 못했습니다.");
       setOpen(false); setPhoto(null); setBody(""); await onSaved?.();
@@ -59,7 +60,7 @@ export default function ActivityFeed({ demo = false, members = [], selectedAutho
 
     setReactionBusy(id); setMessage("");
     try {
-      const response = await fetch(plannerPath("/api/posts"), { method, headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+      const response = await demoClientRequest(plannerPath("/api/posts"), { method, headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
       const result = await response.json() as { error?: string; cheers: number; cheered: boolean };
       if (!response.ok) throw new Error(result.error || "처리하지 못했습니다.");
       onChanged?.(id, method === "DELETE" ? null : { cheers: result.cheers, cheered: result.cheered });

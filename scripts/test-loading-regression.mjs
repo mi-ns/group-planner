@@ -161,6 +161,74 @@ assert.equal(cookie, personalCookie);
 assert.equal((await (await member.GET()).json()).member.userId, regular.userId);
 console.log('PASS: the shared demo and a signed-in personal account stay isolated across concurrent requests');
 
+// All requests here are Fetch objects in the VM with an in-memory SQLite database.
+{
+  const browser = await api('lib/demo-browser-session.ts');
+  const endpoint = await api('app/demo/api/browser-session/route.ts');
+  const pinned = demoAccount.member;
+  const issuePath = '/demo/api/browser-session';
+  const marker = { 'X-Planner-Demo-Client': '1' };
+  const request = (origin = base, path = issuePath, headers = {}) =>
+    new Request(origin + path, { headers: { ...marker, ...headers } });
+  statements = [];
+  const response = await endpoint.GET(request());
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('cache-control') ?? '', /\bno-store\b/);
+  assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.equal(response.headers.get('access-control-allow-origin'), null);
+  const first = await response.json();
+  assert.deepEqual(Object.keys(first).sort(), ['expiresAt', 'proof']);
+  const setCookie = response.headers.get('set-cookie') ?? '';
+  assert.ok(setCookie.startsWith('__Host-planner_demo_browser='));
+  const attrs = setCookie.split('; ').slice(1);
+  assert.deepEqual(attrs.sort(), ['HttpOnly', 'Path=/', 'SameSite=Strict', 'Secure']);
+  const browserCookie = setCookie.split(';')[0];
+  const proofRequest = (cookiePair, headers = {}, path = '/demo/api/board') => request(base, path, {
+    Cookie: cookiePair, 'X-Planner-Demo-Proof': first.proof, ...headers,
+  });
+  const another = await browser.issueDemoBrowserSession(request(), pinned);
+  const otherCookie = another.setCookie.split(';')[0];
+  assert.ok(otherCookie !== browserCookie);
+  assert.equal(await browser.verifyDemoBrowserProof(proofRequest(browserCookie), pinned), true);
+  assert.equal(await browser.verifyDemoBrowserProof(proofRequest(otherCookie), pinned), false);
+  assert.equal(await browser.verifyDemoBrowserProof(proofRequest(browserCookie), pinned, first.expiresAt), false);
+  assert.equal(await browser.verifyDemoBrowserProof(proofRequest(browserCookie), regular), false);
+  assert.equal(await browser.verifyDemoBrowserProof(proofRequest(browserCookie, {}, '/api/board'), pinned), false);
+  for (const badCookie of ['', browserCookie + '; ' + browserCookie, browserCookie + ', ' + otherCookie, '__Host-planner_demo_browser=invalid']) {
+    assert.equal(await browser.verifyDemoBrowserProof(proofRequest(badCookie), pinned), false);
+    if (badCookie) assert.ok(await browser.issueDemoBrowserSession(request(base, issuePath, { Cookie: badCookie }), pinned) === null);
+  }
+  const reissued = await endpoint.GET(request(base, issuePath, { Cookie: browserCookie }));
+  assert.equal(reissued.status, 200);
+  assert.equal(reissued.headers.has('set-cookie'), false);
+  for (const headers of [{ 'X-Planner-Demo-Client': '' }, { 'Sec-Fetch-Site': 'cross-site' },
+    { Origin: 'https://foreign.invalid' }, { Referer: 'https://foreign.invalid/demo' }]) {
+    assert.equal(browser.canUseDemoBrowserSession(request(base, issuePath, headers)), false);
+    assert.equal(await browser.verifyDemoBrowserProof(proofRequest(browserCookie, headers), pinned), false);
+  }
+  const loopback = await browser.issueDemoBrowserSession(request('http://127.0.0.1:3000'), pinned);
+  assert.ok(loopback?.setCookie.startsWith('planner_demo_browser_local='));
+  assert.ok(!loopback.setCookie.toLowerCase().includes('; secure'));
+  assert.equal(browser.canUseDemoBrowserSession(request('http://planner.test')), false);
+  assert.equal(browser.canUseDemoBrowserSession(request('http://localhost', issuePath, { Host: 'planner.test' })), false);
+  const internal = 'http://localhost:3100';
+  const localHeaders = { Host: '127.0.0.1:3100', Referer: 'http://127.0.0.1:3100/demo', 'Sec-Fetch-Site': 'same-origin' };
+  assert.equal((await endpoint.GET(request(internal, issuePath, localHeaders))).status, 200);
+  assert.equal(browser.canUseDemoBrowserSession(request(internal, issuePath, { ...localHeaders, Origin: 'http://127.0.0.1:3100' })), true);
+  for (const changes of [{ Host: '127.0.0.1:3101' }, { 'X-Forwarded-Host': '127.0.0.1:3101' },
+    { Host: 'planner.test:3100' }, { Referer: 'http://127.0.0.1:3101/demo' }]) {
+    assert.equal(browser.canUseDemoBrowserSession(request(internal, issuePath, { ...localHeaders, ...changes })), false);
+  }
+  Object.assign(context.process.env, { VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'planner.test' });
+  assert.equal(browser.canUseDemoBrowserSession(request(internal, issuePath, { Referer: base + '/demo' })), true);
+  assert.equal(browser.canUseDemoBrowserSession(request(internal, issuePath, localHeaders)), false);
+  assert.equal(browser.canUseDemoBrowserSession(request(internal, issuePath, { 'X-Forwarded-Host': 'foreign.invalid', Referer: 'https://foreign.invalid/demo' })), false);
+  for (const key of ['VERCEL', 'VERCEL_ENV', 'VERCEL_PROJECT_PRODUCTION_URL']) delete context.process.env[key];
+  assert.ok(statements.every(q => /^SELECT\b/i.test(q.trim())));
+  assert.ok(cookie === personalCookie);
+  console.log('PASS: temporary public demo proofs bind to the browser and public member, retain secure cookies on refresh, and expire without database writes');
+}
+
 // Exercise the real demo dispatcher and its handlers with ordinary same-origin requests.
 const diagnostics = [];
 const originalConsole = context.console;

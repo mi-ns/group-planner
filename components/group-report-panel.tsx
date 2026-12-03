@@ -1,4 +1,5 @@
 "use client";
+import { demoClientRequest } from "@/lib/demo-client-request";
 import { plannerPath } from "@/lib/planner-path";
 import { useEffect, useRef, useState } from "react";
 import { BarChart3, ChevronLeft, ChevronRight, Copy, ArrowRight, LoaderCircle, Sparkles } from "lucide-react";
@@ -28,7 +29,7 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
     request.current?.abort(); const controller = new AbortController(); request.current = controller;
     setBusy(true); setError(""); setCopied(false);
     try {
-      const response = await fetch(plannerPath("/api/reports"), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ groupId, range, anchor }), signal: controller.signal });
+      const response = await demoClientRequest(plannerPath("/api/reports"), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ groupId, range, anchor }), signal: controller.signal });
       const data = await readApiResponse<GroupReport & { error?: string }>(response);
       if (!response.ok) throw new Error(data.error || "리포트를 만들지 못했습니다.");
       if (current === sequence.current) setReport(data);

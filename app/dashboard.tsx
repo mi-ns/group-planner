@@ -1,5 +1,6 @@
 "use client";
 
+import { demoClientRequest } from "@/lib/demo-client-request";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -281,7 +282,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     const headers: Record<string, string> = { ...authHeaders(), "Content-Type": "application/json" };
     if (demo) headers[DEMO_BOARD_HEADER] = "1";
     if (demo && isRecordSave(payload.action)) return postDemoRecord(payload, headers, member?.id, demoRecordTicket);
-    return fetch(plannerPath("/api/board", demo), {
+    return demoClientRequest(plannerPath("/api/board", demo), {
       method: "POST",
       mode: "same-origin",
       headers,

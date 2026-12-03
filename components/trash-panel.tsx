@@ -1,4 +1,5 @@
 "use client";
+import { demoClientRequest } from "@/lib/demo-client-request";
 import { plannerPath } from "@/lib/planner-path";
 import { useEffect, useState } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
@@ -22,7 +23,7 @@ export default function TrashPanel({ open, onOpenChange, authHeaders, onChanged 
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch(plannerPath("/api/trash"), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action, items: targets.map(({ id, kind, deletedAt }) => ({ id, kind, deletedAt })) }) });
+      const response = await demoClientRequest(plannerPath("/api/trash"), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action, items: targets.map(({ id, kind, deletedAt }) => ({ id, kind, deletedAt })) }) });
       const data = await response.json() as { error?: string };
       if (!response.ok) throw new Error(data.error || "처리하지 못했습니다.");
       setConfirmEmpty(false); setNotice(action === "empty" ? "휴지통을 비웠습니다." : action === "restoreAll" ? "모든 항목을 복원했습니다." : "복원했습니다.");

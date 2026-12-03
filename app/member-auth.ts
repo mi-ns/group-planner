@@ -8,12 +8,12 @@ const SESSION_DAYS = 30;
 const DB = env.DB!;
 
 export type MemberSession = { groupId: string; userId: string; name: string };
-type PublicDemoContext = { member: MemberSession; approvedRecordRequest?: Request };
+type PublicDemoContext = { member: MemberSession; approvedRequest?: Request };
 const publicDemoSession = new AsyncLocalStorage<PublicDemoContext>();
 
 // Only the /demo API dispatcher enters this context, after resolving the seed member.
-export function withPublicDemoSession<T>(member: MemberSession, handler: () => T, approvedRecordRequest?: Request): T {
-  return publicDemoSession.run({ member, approvedRecordRequest }, handler);
+export function withPublicDemoSession<T>(member: MemberSession, handler: () => T, approvedRequest?: Request): T {
+  return publicDemoSession.run({ member, approvedRequest }, handler);
 }
 
 export function memberPhotoUrl(path: string) {
@@ -66,7 +66,7 @@ export async function clearMemberSession() {
 }
 
 export async function sameOrigin(request: Request, publicDemo = Boolean(publicDemoSession.getStore())) {
-  if (publicDemoSession.getStore()?.approvedRecordRequest === request) return true;
+  if (publicDemoSession.getStore()?.approvedRequest === request) return true;
   const origin = request.headers.get("origin");
   // Next.js may use an internal server URL behind Vercel.
   const url = new URL(request.url);
@@ -94,10 +94,15 @@ export async function sameOrigin(request: Request, publicDemo = Boolean(publicDe
     }
     catch { return false; }
   }
-  if (sourceOrigin) return true;
+  return Boolean(sourceOrigin);
+}
 
-  // Preserve the board UI's existing marked JSON fallback when explicit source evidence is missing.
-  if (request.method !== "POST" || url.pathname !== "/demo/api/board") return false;
+// Older clients only use this fallback for an allowlisted self-record action.
+export function isLegacyDemoRecordRequest(request: Request) {
+  if (request.method !== "POST" || new URL(request.url).pathname !== "/demo/api/board") return false;
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  if ((origin && origin !== "null") || request.headers.has("referer") || (site && site !== "same-origin")) return false;
   if (request.headers.get(DEMO_BOARD_HEADER) !== "1") return false;
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return false;
   return origin !== "null" || site === "same-origin";

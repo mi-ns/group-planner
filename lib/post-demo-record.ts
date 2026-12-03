@@ -1,3 +1,4 @@
+import { demoClientRequest } from "./demo-client-request";
 import { readApiResponse } from "./api-response";
 import { plannerPath } from "./planner-path";
 
@@ -41,7 +42,7 @@ export async function postDemoRecord(payload: Record<string, unknown>, headers: 
   for (let attempt = 0; ; attempt++) {
     let response: Response;
     try {
-      response = await fetch(plannerPath("/api/board", true), {
+      response = await demoClientRequest(plannerPath("/api/board", true), {
         method: "POST",
         mode: "same-origin",
         headers,

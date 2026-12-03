@@ -1,4 +1,5 @@
 "use client";
+import { demoClientRequest } from "@/lib/demo-client-request";
 import { plannerPath } from "@/lib/planner-path";
 import { useRef, useState } from "react";
 import { MessageCircle, Pencil, Trash2 } from "lucide-react";
@@ -21,7 +22,7 @@ export default function PostComments({ postId, count, viewerId, canPost, authHea
   async function save(method: "POST" | "PATCH" | "DELETE", id: string) {
     if (busy) return; setBusy(true); setError("");
     try {
-      const response = await fetch(plannerPath("/api/comments"), { method, headers: {...authHeaders(), "Content-Type":"application/json"}, body: JSON.stringify({ id, postId, body }) });
+      const response = await demoClientRequest(plannerPath("/api/comments"), { method, headers: {...authHeaders(), "Content-Type":"application/json"}, body: JSON.stringify({ id, postId, body }) });
       const data = await response.json() as {error?: string; comment: Comment | null; count: number}; if (!response.ok) throw new Error(data.error);
       if (method !== "DELETE" || editId === id) { setBody(""); setEditId(null); draftId.current = ""; }
       setTotal(data.count);

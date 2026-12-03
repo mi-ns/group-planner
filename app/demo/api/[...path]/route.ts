@@ -9,7 +9,8 @@ import * as reports from "@/app/api/reports/route";
 import * as trash from "@/app/api/trash/route";
 import * as watchLink from "@/app/api/watch-link/route";
 import { getPublicDemoMember } from "@/app/demo-group";
-import { sameOrigin, withPublicDemoSession, type MemberSession } from "@/app/member-auth";
+import { isLegacyDemoRecordRequest, sameOrigin, withPublicDemoSession, type MemberSession } from "@/app/member-auth";
+import { canUseDemoBrowserSession, verifyDemoBrowserProof } from "@/lib/demo-browser-session";
 import { withDemoDiagnostics } from "@/lib/demo-record-diagnostics";
 import { verifyDemoRecordTicket } from "@/lib/demo-record-ticket";
 import { Buffer } from "node:buffer";
@@ -79,6 +80,36 @@ async function readTicketBody(request: Request): Promise<RecordBody | null> {
   }
 }
 
+async function verifyDemoWrite(request: Request, user: MemberSession, boardSave: boolean, at: (stage: string) => void): Promise<Request | Response> {
+  at("browser.session");
+  const hasBrowserProof = request.headers.has("X-Planner-Demo-Proof") && canUseDemoBrowserSession(request);
+  if (hasBrowserProof && await verifyDemoBrowserProof(request, user)) return request;
+
+  // Older clients and browsers without cookies may still have a self-record ticket.
+  at("ticket.verify");
+  const body = boardSave ? await readTicketBody(request) : null;
+  if (!body || (body._demoRecordTicket === undefined && !isLegacyDemoRecordRequest(request))) {
+    if (hasBrowserProof) return renewSession();
+    return failure("요청 출처를 확인하지 못했습니다. 브라우저에서 공용 데모 주소를 직접 연 뒤 다시 시도해 주세요.", 403, {}, "DEMO_ORIGIN");
+  }
+  if (!isSelfRecord(body, user)) {
+    if (hasBrowserProof) return renewSession();
+    if (body._demoRecordTicket === undefined) {
+      return failure("이 데모 화면의 연결을 확인할 수 없습니다. 새로고침한 뒤 다시 시도해 주세요.", 403, {}, "DEMO_ORIGIN");
+    }
+    return failure("공용 데모 계정 본인의 기록만 저장할 수 있습니다.", 403, {}, "DEMO_RECORD_SCOPE");
+  }
+  if (body._demoRecordTicket !== undefined) {
+    const ticket = await verifyDemoRecordTicket(body._demoRecordTicket, user);
+    if (ticket === "expired") return failure("저장 권한이 만료되었습니다.", 403, {}, "DEMO_RECORD_TICKET_EXPIRED");
+    if (ticket !== "valid") return failure("저장 권한을 확인해 주세요.", 403, {}, "DEMO_RECORD_TICKET_INVALID");
+  }
+  delete body._demoRecordTicket;
+  return new Request(request.url, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+
 async function publicApi(request: Request, path: string, at: (stage: string) => void) {
   const handlers = routes.get(path);
   if (!handlers) return failure("공용 데모에서 제공하지 않는 기능입니다.", 404);
@@ -91,13 +122,6 @@ async function publicApi(request: Request, path: string, at: (stage: string) => 
   const boardSave = path === "board" && method === "POST";
   at("origin");
   const originApproved = method === "GET" || await sameOrigin(request, true);
-  let body: RecordBody | null = null;
-  if (!originApproved) {
-    if (boardSave) body = await readTicketBody(request);
-    if (!body || body._demoRecordTicket === undefined) {
-      return failure("요청 출처를 확인하지 못했습니다. 브라우저에서 공용 데모 주소를 직접 연 뒤 다시 시도해 주세요.", 403, {}, "DEMO_ORIGIN");
-    }
-  }
   // Device submissions use their own bearer credentials on the regular Shortcut API.
   if (path === "watch-link" && request.headers.has("authorization")) {
     return failure("기기 데이터는 단축어 전용 주소로 전송해 주세요.", 403);
@@ -107,24 +131,20 @@ async function publicApi(request: Request, path: string, at: (stage: string) => 
   const user = await getPublicDemoMember();
   if (!user) return failure("시연 계정을 사용할 수 없습니다.", 403);
 
-  if (body) {
-    at("ticket.verify");
-    if (!isSelfRecord(body, user)) {
-      return failure("공용 데모 계정 본인의 기록만 저장할 수 있습니다.", 403, {}, "DEMO_RECORD_SCOPE");
-    }
-    const proof = await verifyDemoRecordTicket(body._demoRecordTicket, user);
-    if (proof === "expired") return failure("저장 권한이 만료되었습니다.", 403, {}, "DEMO_RECORD_TICKET_EXPIRED");
-    if (proof !== "valid") return failure("저장 권한을 확인해 주세요.", 403, {}, "DEMO_RECORD_TICKET_INVALID");
-    // Reuse board.POST's complete validation and pass only the exact approved request through its origin guard.
-    delete body._demoRecordTicket;
-    request = new Request(request.url, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    });
+  if (!originApproved) {
+    const checked = await verifyDemoWrite(request, user, boardSave, at);
+    if (checked instanceof Response) return checked;
+    request = checked;
   }
   at("handler");
-  const response = await withPublicDemoSession(user, () => handler(request), boardSave ? request : undefined);
+  // Share the completed CSRF check only with the same request in this demo handler.
+  const response = await withPublicDemoSession(user, () => handler(request), method === "GET" ? undefined : request);
   response.headers.set("Cache-Control", "private, no-store");
   return response;
+}
+
+function renewSession() {
+  return failure("데모 연결을 갱신하지 못했습니다. 공식 데모를 새 탭에서 열고 다시 시도해 주세요.", 403, {}, "DEMO_SESSION_RENEW");
 }
 
 async function dispatch(request: Request, context: RouteContext) {

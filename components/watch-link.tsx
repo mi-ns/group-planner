@@ -1,4 +1,5 @@
 'use client';
+import { demoClientRequest } from "@/lib/demo-client-request";
 import { plannerPath } from "@/lib/planner-path";
 import { readApiResponse } from '@/lib/api-response';
 import { useEffect, useState } from 'react';
@@ -35,7 +36,7 @@ export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean
     if(demo||status?.mode!=='live')return;
     setBusy(true);setMessage('');
     try {
-      const r=await fetch(plannerPath('/api/watch-link', publicDemo),{method,headers:method==='PATCH'?{'Content-Type':'application/json'}:{},...(method==='PATCH'?{body:JSON.stringify({goalId})}:{})});
+      const r=await demoClientRequest(plannerPath('/api/watch-link', publicDemo),{method,headers:method==='PATCH'?{'Content-Type':'application/json'}:{},...(method==='PATCH'?{body:JSON.stringify({goalId})}:{})});
       const data=await r.json();if(!r.ok)throw Error(data.error||'처리하지 못했습니다.');
       if(method==='POST'){setToken(data.token);setMessage('새 연결 키를 발급했습니다. 단축어에 입력하세요. 기존 키는 더 이상 사용할 수 없습니다.');}
       if(method==='DELETE'){setToken('');setMessage('연결을 해제했습니다. 저장된 목표와 기록은 유지됩니다.');}
@@ -49,7 +50,7 @@ export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean
     if(!selected)return;
     setBusy(true);setMessage('');
     try {
-      const r=await fetch(plannerPath('/api/watch-link', publicDemo),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'steps',scope:selected.scope,goalId:selected.goalId})});
+      const r=await demoClientRequest(plannerPath('/api/watch-link', publicDemo),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'steps',scope:selected.scope,goalId:selected.goalId})});
       const data=await r.json();if(!r.ok)throw Error(data.error||'저장하지 못했습니다.');
       await refresh();setMessage('걸음수 저장 위치를 변경했습니다. 기존 단축어와 연결 키를 그대로 사용하세요. 변경 후 전송부터 선택한 목표에 반영됩니다.');
     }catch(e){setMessage(e instanceof Error?e.message:'저장하지 못했습니다.');}finally{setBusy(false);}

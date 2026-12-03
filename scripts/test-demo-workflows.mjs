@@ -11,10 +11,9 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 await access(join(root, ".next/BUILD_ID"));
 
-function apiClient(origin, sendOrigin) {
+function apiClient(origin, readHeaders, writeHeaders = {}) {
   return async function api(path, method = "GET", data) {
-    const headers = { Referer: origin + "/demo" };
-    if (sendOrigin) headers.Origin = origin;
+    const headers = method === "GET" ? { ...readHeaders } : { ...readHeaders, ...writeHeaders };
     let body = data;
     if (data && !(data instanceof FormData)) {
       headers["Content-Type"] = "application/json";
@@ -29,6 +28,35 @@ function apiClient(origin, sendOrigin) {
   };
 }
 
+// Node's fetch has no cookie jar. Keep only the disposable demo cookie in memory,
+// like a fresh browser with no personal account visiting and reloading /demo.
+async function openDemoPage(origin, storedCookie) {
+  const headers = storedCookie ? { Cookie: storedCookie } : {};
+  const options = { redirect: "error", signal: AbortSignal.timeout(15000) };
+  const page = await fetch(origin + "/demo", { ...options, headers });
+  assert.equal(page.status, 200);
+  assert.ok((await page.text()).includes("함께하는 목표"));
+  const response = await fetch(origin + "/demo/api/browser-session", {
+    ...options, headers: { ...headers, "X-Planner-Demo-Client": "1" },
+  });
+  assert.equal(response.status, 200);
+  const { proof, expiresAt } = await response.json();
+  assert.ok(typeof proof === "string" && proof.length > 0, "Expected a public demo session proof");
+  assert.ok(Number.isSafeInteger(expiresAt) && expiresAt > Date.now(), "Expected an unexpired public demo session");
+  const replacement = response.headers.getSetCookie()[0];
+  const cookie = replacement?.split(";")[0] ?? storedCookie;
+  assert.ok(cookie, "Expected a public demo session cookie");
+  if (replacement) {
+    assert.ok(/;\s*HttpOnly(?:;|$)/i.test(replacement), "Demo cookie must be HttpOnly");
+  }
+  return {
+    cookie,
+    api: apiClient(origin, { Cookie: cookie }, {
+      "X-Planner-Demo-Client": "1", "X-Planner-Demo-Proof": proof,
+    }),
+  };
+}
+
 function postForm(id, body, date) {
   const form = new FormData();
   form.set("id", id);
@@ -37,7 +65,7 @@ function postForm(id, body, date) {
   return form;
 }
 
-async function exercise(api) {
+async function exercise(api, reopenPage) {
   const first = await api("board");
   const { member } = await api("member");
   const { userId, groupId } = member;
@@ -65,6 +93,7 @@ async function exercise(api) {
 
   const postId = randomUUID();
   await api("posts", "POST", postForm(postId, "QA 모임 활동", first.today));
+  if (reopenPage) api = await reopenPage();
   assert.equal((await posts()).find(p => p.id === postId)?.body, "QA 모임 활동");
   await api("posts", "PUT", postForm(postId, "QA 모임 활동 수정", first.today));
   assert.equal((await posts()).find(p => p.id === postId)?.body, "QA 모임 활동 수정");
@@ -92,6 +121,12 @@ async function exercise(api) {
   const updated = (await goals()).find(g => g.id === goalId);
   assert.equal(updated.title, "QA 운동 수정");
   assert.equal(updated.target, 3);
+  const sharedGoal = { title: "QA 공동 독서", period: "daily", target: 20, unit: "쪽", participants: [{ userId, target: 15 }] };
+  await action("addSharedGoal", sharedGoal);
+  const sharedId = (await api("board")).sharedGoals.find(g => g.title === sharedGoal.title)?.id;
+  assert.ok(sharedId);
+  await action("setMySharedTarget", { userId, goalId: sharedId, target: 18 });
+  assert.equal((await api("board")).sharedParticipants.find(p => p.goalId === sharedId && p.userId === userId)?.target, 18);
   const stampShapes = { daily: "star", weekly: "diamond", monthly: "moon", meeting: "flower" };
   await action("setStampShapes", { userId, stampShapes });
   assert.deepEqual((await api("board")).members.find(m => m.userId === userId)?.stampShapes, stampShapes);
@@ -169,12 +204,23 @@ if (process.argv[2] === "--serve") {
     });
   });
 } else {
-  const check = sendOrigin => isolatedRun(async origin => {
-    const baseline = await exercise(apiClient(origin, sendOrigin));
-    console.log(`PASS ${sendOrigin ? "ordinary browser headers" : "same-origin Referer only"}: posts/comments/cheers, goals/stamps/trash, weekly report, watch setup; initial=${JSON.stringify(baseline)}`);
+  const check = (label, run) => isolatedRun(async origin => {
+    const baseline = await run(origin);
+    console.log(`PASS ${label}: posts/comments/cheers, goals/stamps/trash, weekly report, watch setup`);
     return baseline;
   });
-  const first = await check(true);
-  assert.deepEqual(await check(false), first);
-  console.log("PASS: both independently migrated SQLite databases started with the same seeded state.");
+  const ordinary = await check("ordinary browser headers", origin =>
+    exercise(apiClient(origin, { Origin: origin, Referer: origin + "/demo" })));
+  const refererOnly = await check("same-origin Referer only", origin =>
+    exercise(apiClient(origin, { Referer: origin + "/demo" })));
+  const session = await check("public browser session without Origin or Referer, including reload", async origin => {
+    let current = await openDemoPage(origin);
+    return exercise(current.api, async () => {
+      current = await openDemoPage(origin, current.cookie);
+      return current.api;
+    });
+  });
+  assert.deepEqual(refererOnly, ordinary);
+  assert.deepEqual(session, ordinary);
+  console.log("PASS: all three independently migrated SQLite databases started with the same seeded state.");
 }
