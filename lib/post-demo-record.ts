@@ -8,10 +8,10 @@ export function isRecordSave(action: unknown) {
 
 type TicketCache = { current: string | undefined };
 
-async function getRecordTicket(cache: TicketCache): Promise<string | undefined> {
+async function getRecordTicket(cache: TicketCache, path: string): Promise<string | undefined> {
   if (cache.current) return cache.current;
   try {
-    const response = await fetch(plannerPath("/api/record-ticket", true), {
+    const response = await fetch(path, {
       mode: "same-origin",
       cache: "no-store",
       headers: { Accept: "application/json" },
@@ -38,11 +38,13 @@ async function readFailure(response: Response): Promise<SaveFailure> {
 
 export async function postDemoRecord(payload: Record<string, unknown>, headers: Record<string, string>, viewerId: string | undefined, cache: TicketCache) {
   const ownRecord = Boolean(viewerId) && (payload.userId === undefined || payload.userId === viewerId);
-  let ticket = ownRecord ? await getRecordTicket(cache) : undefined;
+  const boardPath = plannerPath("/api/board", true);
+  const ticketPath = plannerPath("/api/record-ticket", true);
+  let ticket = ownRecord ? await getRecordTicket(cache, ticketPath) : undefined;
   for (let attempt = 0; ; attempt++) {
     let response: Response;
     try {
-      response = await demoClientRequest(plannerPath("/api/board", true), {
+      response = await demoClientRequest(boardPath, {
         method: "POST",
         mode: "same-origin",
         headers,
@@ -57,7 +59,7 @@ export async function postDemoRecord(payload: Record<string, unknown>, headers: 
     if (ticket && response.status === 403 && failure.code === "DEMO_RECORD_TICKET_EXPIRED") {
       if (cache.current === ticket) cache.current = undefined;
       if (attempt === 0) {
-        ticket = await getRecordTicket(cache);
+        ticket = await getRecordTicket(cache, ticketPath);
         if (ticket) continue;
       }
     }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { headers } from "next/headers";
+import { isDemoTab } from "./demo-tab";
 
 export const secureVisitCookie = "__Host-planner_demo_visit";
 const localVisitCookie = "planner_demo_visit_local";
@@ -29,9 +30,11 @@ export function readDemoVisit(requestHeaders: Pick<Headers, "get">, name: string
   return nonce;
 }
 
-export async function getDemoCopyGroupId(): Promise<string | null> {
+export async function getDemoCopyGroupId(request: Request): Promise<string | null> {
+  const tabs = new URL(request.url).searchParams.getAll("tab");
+  if (tabs.length !== 1 || !isDemoTab(tabs[0])) return null;
   const requestHeaders = await headers();
   const name = demoVisitCookieName(requestHeaders);
   const nonce = name && readDemoVisit(requestHeaders, name);
-  return nonce ? `demo-copy-${createHash("sha256").update(nonce, "ascii").digest("hex").slice(0, 32)}` : null;
+  return nonce ? `demo-copy-${createHash("sha256").update(nonce + ":" + tabs[0], "ascii").digest("hex").slice(0, 32)}` : null;
 }

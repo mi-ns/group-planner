@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { SourceTextModule, SyntheticModule, createContext } from 'node:vm';
-import { webcrypto } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
 import ts from 'typescript';
 import * as zod from 'zod';
@@ -84,13 +84,66 @@ async function api(path, source) {
   await mod.evaluate();
   return mod.namespace;
 }
+// An opener may clone sessionStorage into a different tab. Exercise a fresh
+// document's real tab selector on reloads, same-tab links and direct opens.
+const tabScript = ts.transpileModule(readFileSync(resolve(root, 'lib/demo-tab.ts'), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText;
+async function demoDocument(storage, navigation = 'navigate', path = '/demo') {
+  const listeners = new Map();
+  const location = new URL(path, 'https://planner.test');
+  class LinkElement {
+    constructor(href) { this.href = new URL(href, location).href; }
+    closest() { return this; }
+    hasAttribute() { return false; }
+  }
+  const page = createContext({
+    crypto: webcrypto, URL, location, Element: LinkElement,
+    window: { location, addEventListener: (name, callback) => listeners.set(name, callback) },
+    performance: { getEntriesByType: () => [{ type: navigation }] },
+    sessionStorage: {
+      getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key),
+    },
+  });
+  const mod = new SourceTextModule(tabScript, { context: page });
+  await mod.link(linkDependency);
+  await mod.evaluate();
+  return {
+    tab: mod.namespace.startDemoTab(),
+    click: path => listeners.get('click')({ button: 0, target: new LinkElement(path) }),
+  };
+}
+const tabStorage = new Map();
+const firstDocument = await demoDocument(tabStorage);
+assert.match(firstDocument.tab, /^[a-f0-9]{32}$/);
+assert.equal((await demoDocument(tabStorage, 'reload')).tab, firstDocument.tab);
+const openedFromTab = await demoDocument(new Map(tabStorage));
+assert.notEqual(openedFromTab.tab, firstDocument.tab, 'A newly opened tab must discard copied sessionStorage');
+firstDocument.click('/demo/calendar');
+assert.equal((await demoDocument(tabStorage, 'navigate', '/demo/calendar')).tab, firstDocument.tab);
+assert.notEqual((await demoDocument(tabStorage)).tab, firstDocument.tab, 'A direct new entry must start from the source');
+console.log('PASS: new browser documents, copied opener storage, reloads and same-tab calendar navigation');
+
 const member = await api('app/api/member/route.ts');
 const board = await api('app/api/board/route.ts');
 const watch = await api('app/api/watch-link/route.ts');
 const steps = await api('app/api/watch-link/steps/route.ts');
 const base = 'https://planner.test';
 requestHeaders.set('host', 'planner.test');
-const post = (path, body, extra = {}) => new Request(base + path, {
+const tabA = '1'.repeat(32), tabB = '2'.repeat(32);
+let activeTab = tabA;
+function sessionRequest(path, init = {}, origin = base) {
+  const url = new URL(path, origin);
+  const headers = new Headers(init.headers);
+  if (url.pathname.startsWith('/demo/api/')) {
+    url.searchParams.set('tab', activeTab);
+    const visitCookie = requestHeaders.get('cookie');
+    if (visitCookie) headers.set('cookie', [visitCookie, headers.get('cookie')].filter(Boolean).join('; '));
+  }
+  return new Request(url, { ...init, headers });
+}
+const post = (path, body, extra = {}) => sessionRequest(path, {
   method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', ...extra }, body: JSON.stringify(body),
 });
 const getBoard = (params = '') => board.GET(new Request(base + '/api/board' + params));
@@ -153,7 +206,7 @@ async function publicJson(path, method = 'GET', body) {
     method, headers: isForm ? { Origin: base } : { Origin: base, 'Content-Type': 'application/json' },
     body: isForm ? body : JSON.stringify(body),
   };
-  const request = new Request(base + '/demo/api/' + path, options);
+  const request = sessionRequest('/demo/api/' + path, options);
   const context = { params: Promise.resolve({ path: [path.split('?')[0]] }) };
   const response = await demoApi[method](request, context);
   const result = await response.json();
@@ -200,15 +253,30 @@ const personalCookie = cookie;
 const copyCount = () => sql.prepare("SELECT COUNT(*) AS n FROM groups WHERE id LIKE 'demo-copy-%'").get().n;
 assert.equal((await demoApi.GET(new Request(base + '/demo/api/member'), demoMemberPath)).status, 403);
 assert.equal(copyCount(), 0);
+assert.equal((await demoApi.GET(sessionRequest('/demo/api/member'), demoMemberPath)).status, 403, 'A tab ID alone is insufficient');
+const openDemo = await api('app/demo/api/open/route.ts');
+async function openTab() {
+  const response = await openDemo.GET(sessionRequest('/demo/api/open'));
+  assert.equal(response.status, 200, 'Opening a bound demo tab should return its dashboard');
+  const result = await response.json();
+  assert.ok(result.board.members.some(m => m.userId === result.member.userId));
+  assert.ok(typeof result.ticket === 'string' && result.ticket.length > 0);
+  return result;
+}
 const visitA = 'a'.repeat(64), visitB = 'b'.repeat(64);
 requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitA);
+const cookieOnly = new Request(base + '/demo/api/member', { headers: requestHeaders });
+assert.equal((await demoApi.GET(cookieOnly, demoMemberPath)).status, 403);
+assert.equal(copyCount(), 0, 'No storage allocation without both a visit cookie and a tab ID');
+const initialTab = await openTab();
 const [personalAccount, demoAccount] = await Promise.all([
   member.GET().then(response => response.json()),
-  demoApi.GET(new Request(base + '/demo/api/member'), demoMemberPath).then(response => response.json()),
+  demoApi.GET(sessionRequest('/demo/api/member'), demoMemberPath).then(response => response.json()),
 ]);
 assert.equal(personalAccount.member.userId, regular.userId);
 const demo = demoAccount.member.groupId;
-assert.match(demo, /^demo-copy-[0-9a-f]{32}$/);
+assert.equal(demo, 'demo-copy-' + createHash('sha256').update(visitA + ':' + tabA).digest('hex').slice(0, 32));
+assert.deepEqual(demoAccount.member, initialTab.member);
 assert.notEqual(demo, sourceGroup);
 assert.equal(demoAccount.member.userId, demo + '-member');
 assert.equal(demoAccount.member.name, sourceMember.name);
@@ -273,7 +341,7 @@ console.log('PASS: login and public demo use distinct identities, goal and post 
   const issuePath = '/demo/api/browser-session';
   const marker = { 'X-Planner-Demo-Client': '1' };
   const request = (origin = base, path = issuePath, headers = {}) =>
-    new Request(origin + path, { headers: { ...marker, ...headers } });
+    sessionRequest(path, { headers: { ...marker, ...headers } }, origin);
   statements = [];
   const response = await endpoint.GET(request());
   assert.equal(response.status, 200);
@@ -316,7 +384,7 @@ console.log('PASS: login and public demo use distinct identities, goal and post 
   assert.equal(browser.canUseDemoBrowserSession(request('http://planner.test')), false);
   assert.equal(browser.canUseDemoBrowserSession(request('http://localhost', issuePath, { Host: 'planner.test' })), false);
   const internal = 'http://localhost:3100';
-  const localHeaders = { Host: '127.0.0.1:3100', Referer: 'http://127.0.0.1:3100/demo', 'Sec-Fetch-Site': 'same-origin' };
+  const localHeaders = { Host: '127.0.0.1:3100', Cookie: 'planner_demo_visit_local=' + visitA, Referer: 'http://127.0.0.1:3100/demo', 'Sec-Fetch-Site': 'same-origin' };
   assert.equal((await endpoint.GET(request(internal, issuePath, localHeaders))).status, 200);
   assert.equal(browser.canUseDemoBrowserSession(request(internal, issuePath, { ...localHeaders, Origin: 'http://127.0.0.1:3100' })), true);
   for (const changes of [{ Host: '127.0.0.1:3101' }, { 'X-Forwarded-Host': '127.0.0.1:3101' },
@@ -390,7 +458,7 @@ try {
   await checkDemoFailure('reports', {}, { status: 500, stage: 'demo.member', cause: 'ECONNRESET' });
 
   db.prepare = originalPrepare;
-  const success = await demoApi.GET(new Request(base + '/demo/api/member'), demoMemberPath);
+  const success = await demoApi.GET(sessionRequest('/demo/api/member'), demoMemberPath);
   assert.equal((await success.json()).member.userId, demoAccount.member.userId);
   assert.equal(success.headers.get('x-request-id'), null);
   const regularFailure = await getBoard('?month=bad-date');
@@ -413,7 +481,7 @@ assert.equal((await demoApi.POST(createDemoGoal, demoBoardPath)).status, 200, 'R
 const demoGoal = (await readDemoBoard()).goals.find(g => g.userId === demoAccount.member.userId && g.title === demoStepsTitle);
 assert.ok(demoGoal);
 function demoUiPost(path, body, extraHeaders = {}) {
-  return new Request(base + path, {
+  return sessionRequest(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Planner-Demo-Board': '1', ...extraHeaders },
     body: JSON.stringify(body),
   });
@@ -446,7 +514,7 @@ assert.equal(cookie, personalCookie);
 console.log('PASS: demo daily steps persist with or without browser origin metadata; other routes retain their origin checks');
 
 const ticketApi = await api('app/demo/api/record-ticket/route.ts');
-const ticketResponse = await ticketApi.GET(new Request(base + '/demo/api/record-ticket'));
+const ticketResponse = await ticketApi.GET(sessionRequest('/demo/api/record-ticket'));
 assert.equal(ticketResponse.status, 200);
 assert.match(ticketResponse.headers.get('cache-control') ?? '', /(?:^|,\s*)no-store\b/i);
 const { ticket } = await ticketResponse.json();
@@ -456,7 +524,7 @@ const ticketRecord = {
   entries: [{ scope: 'personal', goalId: demoGoal.id, amount: 3000 }], _demoRecordTicket: ticket,
 };
 function ticketRequest(body, headers = {}, path = demoBoardUrl) {
-  return new Request(base + path, {
+  return sessionRequest(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
   });
 }
@@ -534,19 +602,26 @@ assert.ok((await publicJson('posts')).activities.some(p => p.id === copiedOwnPos
 await publicJson('posts', 'DELETE', { id: copiedOwnPost.id });
 await publicJson('trash', 'POST', { action: 'empty', items: (await publicJson('trash')).items.filter(i => i.id === copiedOwnPost.id) });
 assert.equal(sql.prepare('SELECT 1 FROM posts WHERE id=?').get(copiedOwnPost.id), undefined);
-requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitB);
-const otherDemo = (await publicJson('member')).member;
+activeTab = tabB;
+const otherDemo = (await openTab()).member;
+assert.deepEqual((await publicJson('member')).member, otherDemo);
 assert.notEqual(otherDemo.groupId, demo);
 assert.equal((await publicJson('watch-link')).linked, false);
 const otherBoard = await publicJson('board?history=all');
 assert.deepEqual(boardFacts(otherBoard), boardFacts(sourceBoard));
 assert.deepEqual(postFacts((await publicJson('posts')).activities), postFacts(sourceFeed));
-requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitA);
+activeTab = tabA;
+assert.deepEqual((await openTab()).member, demoAccount.member);
 assert.equal((await publicJson('member')).member.groupId, demo);
 assert.ok((await readDemoBoard()).goals.some(g => g.title === '복사본에서 수정한 목표'));
-assert.equal(copyCount(), 2);
+assert.equal(copyCount(), 2, 'Returning to a tab must not create another copy');
+requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitB);
+const separateBrowser = (await openTab()).member;
+assert.ok(![demo, otherDemo.groupId].includes(separateBrowser.groupId), 'Reusing the tab ID in a different browser must get a distinct room');
+assert.equal(copyCount(), 3);
+requestHeaders.set('cookie', '__Host-planner_demo_visit=' + visitA);
 assert.ok(sourceSnapshot() === sourceState, 'Demo record, goal, post and trash actions leave every source row unchanged');
-console.log('PASS: records, goal edits, posts, comments, cheers, weekly report, watch link and trash act on the visitor copy. A different visitor starts from the original');
+console.log('PASS: records, goal edits, posts, comments, cheers, weekly report, watch link and trash act on the visitor copy. Each tab and browser starts independently, and returning to a tab resumes its changes');
 
 let r = await board.POST(post('/api/board', { action: 'addGoal', groupId: regular.groupId, title: '테스트 러닝', period: 'daily', target: 2.5, unit: 'km', visibility: 'private' }));
 assert.equal(r.status, 200);

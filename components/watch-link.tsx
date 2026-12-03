@@ -113,7 +113,7 @@ export default function WatchLink({ demo: publicDemo = false }: { demo?: boolean
       <h2 style={{fontSize:20,fontWeight:700}}>3. 단축어 연결</h2>
       <p><strong>{metricId==='steps'?'걸음수 전송: 실행할 때 기기 하나를 선택합니다.':'운동 완료: 운동 종료 자동화에서 workout 입력을 전달해야 합니다. 일반 실행은 걸음수만 전송합니다.'}</strong></p>
       {demo?<p>미리보기에서는 키를 발급하지 않습니다. 로그인하거나 ‘내 연결 설정으로 돌아가기’를 누르면 실제로 연결할 수 있습니다.</p>:<p>운동과 걸음수에 같은 키를 사용합니다. 기존 키가 있으면 다시 만들 필요가 없습니다.</p>}
-      {!demo&&status?.publicDemo&&<p style={{color:'#765923',background:'#fff8e7',padding:12,borderRadius:10}}>여기서 발급한 키로 전송한 걸음수와 운동 기록은 데모 복사본에 저장됩니다. 새 키를 발급하면 이 복사본의 기존 키가 해제됩니다. 체험이 끝나면 ‘연결 해제’를 눌러 주세요.</p>}
+      {!demo&&status?.publicDemo&&<p style={{color:'#765923',background:'#fff8e7',padding:12,borderRadius:10}}>이 연결 키로 보낸 기록은 지금 체험 중인 복사본에 저장됩니다. 탭을 닫은 뒤에도 단축어는 기존 복사본으로 전송하므로, 체험을 마치기 전에 ‘연결 해제’를 눌러 주세요. 새 데모에 기록하려면 새 키를 발급해 단축어에 입력하세요.</p>}
       <button style={button} disabled={demo||busy||status?.mode!=='live'} onClick={()=>void act('POST')}>{status?.linked&&!demo?'새 연결 키 발급 · 기존 키 교체':'연결 키 만들기'}</button>
       <button style={button} disabled={demo||busy||!status?.linked} onClick={()=>void act('DELETE')}>연결 해제</button>
       {!demo&&token&&<label style={{display:'block',marginTop:16}}>개인 연결 키 · 공유하지 마세요<textarea readOnly value={token} style={{display:'block',width:'100%',padding:12,wordBreak:'break-all'}}/></label>}

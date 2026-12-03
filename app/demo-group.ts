@@ -28,8 +28,8 @@ async function prepareNewDemoCopy() {
   await maintainDemoCopies();
 }
 
-export async function getPublicDemoMember(): Promise<MemberSession | null> {
-  const groupId = await getDemoCopyGroupId();
+export async function getPublicDemoMember(request: Request): Promise<MemberSession | null> {
+  const groupId = await getDemoCopyGroupId(request);
   return groupId ? ensureDemoCopy(groupId, prepareNewDemoCopy) : null;
 }
 

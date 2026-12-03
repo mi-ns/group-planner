@@ -1,7 +1,7 @@
 // Run "npm run build" first, then "node scripts/test-demo-workflows.mjs".
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +11,13 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 await access(join(root, ".next/BUILD_ID"));
 
-function apiClient(origin, readHeaders, writeHeaders = {}) {
+function demoApiUrl(origin, path, tab) {
+  const url = new URL("/demo/api/" + path, origin);
+  url.searchParams.set("tab", tab);
+  return url;
+}
+
+function apiClient(origin, tab, readHeaders, writeHeaders = {}) {
   return async function api(path, method = "GET", data) {
     const headers = method === "GET" ? { ...readHeaders } : { ...readHeaders, ...writeHeaders };
     let body = data;
@@ -19,7 +25,7 @@ function apiClient(origin, readHeaders, writeHeaders = {}) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(data);
     }
-    const response = await fetch(origin + "/demo/api/" + path, {
+    const response = await fetch(demoApiUrl(origin, path, tab), {
       method, headers, body, redirect: "error", signal: AbortSignal.timeout(15000),
     });
     const result = await response.json();
@@ -30,7 +36,7 @@ function apiClient(origin, readHeaders, writeHeaders = {}) {
 
 // Node fetch has no browser cookie jar. Follow only same-origin page redirects
 // and retain both the visit cookie and (when used) the short-lived proof cookie.
-async function openDemoPage(origin, jar, mode) {
+async function openDemoPage(origin, jar, tab, mode) {
   const cookieHeader = () => [...jar].map(([key, value]) => `${key}=${value}`).join("; ");
   const fetchWithCookies = async (url, headers = {}) => {
     const response = await fetch(url, {
@@ -57,22 +63,28 @@ async function openDemoPage(origin, jar, mode) {
     page = await fetchWithCookies(url);
   }
   assert.equal(page.status, 200);
-  assert.ok((await page.text()).includes("함께하는 목표"), "Expected a rendered copy dashboard");
+  assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+  await page.text();
   assert.ok(jar.get("planner_demo_visit_local"), "Expected a visit cookie for the demo copy");
+  const opened = await fetchWithCookies(demoApiUrl(origin, "open", tab));
+  assert.equal(opened.status, 200);
+  const { member, board, ticket } = await opened.json();
+  assert.ok(board.members.some(m => m.userId === member.userId), "The tab bootstrap must include its active member in the board");
+  assert.ok(typeof ticket === "string" && ticket.length > 0);
   if (mode === "proof") {
-    const response = await fetchWithCookies(origin + "/demo/api/browser-session", { "X-Planner-Demo-Client": "1" });
+    const response = await fetchWithCookies(demoApiUrl(origin, "browser-session", tab), { "X-Planner-Demo-Client": "1" });
     assert.equal(response.status, 200);
     const { proof, expiresAt } = await response.json();
     assert.ok(typeof proof === "string" && proof.length > 0);
     assert.ok(Number.isSafeInteger(expiresAt) && expiresAt > Date.now());
     assert.ok(jar.get("planner_demo_browser_local"), "Expected a cookie bound to the demo proof");
-    return apiClient(origin, { Cookie: cookieHeader() }, {
+    return apiClient(origin, tab, { Cookie: cookieHeader() }, {
       "X-Planner-Demo-Client": "1", "X-Planner-Demo-Proof": proof,
     });
   }
   const writeHeaders = { Referer: origin + "/demo" };
   if (mode === "ordinary") writeHeaders.Origin = origin;
-  return apiClient(origin, { Cookie: cookieHeader() }, writeHeaders);
+  return apiClient(origin, tab, { Cookie: cookieHeader() }, writeHeaders);
 }
 
 function postForm(id, body, date) {
@@ -241,20 +253,25 @@ if (process.argv[2] === "--serve") {
   await isolatedRun(async origin => {
     const ids = new Set();
     let expected;
+    const browserCookies = new Map();
+    const firstTab = randomBytes(16).toString("hex");
     for (const [mode, label] of [
       ["ordinary", "ordinary browser headers"],
       ["referer", "same-origin Referer only"],
       ["proof", "browser proof without Origin or Referer"],
     ]) {
-      const jar = new Map();
-      const reopen = () => openDemoPage(origin, jar, mode);
+      // Tabs one and two share a browser cookie. Each reload reuses that tab's ID.
+      // The third visitor opens the first tab's identifier in a different browser.
+      const jar = mode === "proof" ? new Map() : browserCookies;
+      const tab = mode === "referer" ? randomBytes(16).toString("hex") : firstTab;
+      const reopen = () => openDemoPage(origin, jar, tab, mode);
       const { groupId, baseline } = await exercise(await reopen(), reopen);
       assert.ok(!ids.has(groupId), "Each fresh visit must get its own copy");
       ids.add(groupId);
-      if (expected) assert.deepEqual(baseline, expected, "A new visit must start from the original state");
+      if (expected) assert.deepEqual(baseline, expected, "A separate tab must start from the same demo state");
       expected = baseline;
       console.log(`PASS ${label}: reload, posts/comments/cheers, goals/stamps/trash, weekly report, watch setup`);
     }
-    console.log("PASS: three visitors on the same database retained their own edits and started from equivalent original content.");
+    console.log("PASS: two tabs sharing a browser cookie and another browser with the same tab ID each started independently; reloads preserved their own edits.");
   });
 }

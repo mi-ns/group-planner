@@ -1,3 +1,5 @@
+import { withDemoTab } from "./demo-tab";
+
 export const DEMO_BOARD_HEADER = "X-Planner-Demo-Board";
 
 const demoPath = /^\/demo(?:\/|$)/;
@@ -8,5 +10,6 @@ export function plannerPath(path: string, demo = typeof window !== "undefined" &
   if (path === "/" || path.startsWith("/?") || path.startsWith("/#")) {
     return `/demo${path.slice(1)}`;
   }
-  return plannerRoute.test(path) ? `/demo${path}` : path;
+  const destination = plannerRoute.test(path) ? `/demo${path}` : path;
+  return destination.startsWith("/demo/api/") ? withDemoTab(destination) : destination;
 }

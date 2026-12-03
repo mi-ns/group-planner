@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     at("browser.source");
     if (!canUseDemoBrowserSession(request)) return denied();
     at("demo.member");
-    const member = await getPublicDemoMember();
+    const member = await getPublicDemoMember(request);
     if (!member) return Response.json({ error: "데모 복사본을 찾을 수 없습니다. 쿠키를 허용하고 데모를 다시 열어 주세요." }, { status: 403, headers });
     at("browser.issue");
     const session = await issueDemoBrowserSession(request, member);

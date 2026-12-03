@@ -527,7 +527,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
         <strong>그룹 플래너 미리 체험하기</strong>
         <p>로그인 없이 데모 모임에서 활동을 기록하고, 사람마다 다른 목표량과 달성률을 확인해 보세요.</p>
         <DemoEntryLink />
-        <p>이 브라우저에 전용 복사본이 열립니다. 같은 브라우저로 다시 오면 이어서 체험할 수 있어요.</p>
+        <p>데모를 열 때마다 원본 시연 모임에서 새로 시작해요. 체험 중에는 같은 탭에서 새로고침해도 내 기록이 남아요.</p>
       </div>
     <form onSubmit={e => { e.preventDefault(); void (dialog === "createGroup" ? createGroup() : connectExisting()); }}>
       {dialog === "createGroup" ? <label>모임 이름<input autoFocus required maxLength={40} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="예: 우리의 루틴"/></label> : <label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드" autoComplete="off"/></label>}
@@ -547,7 +547,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
     </header>
 
     <main className="main-wrap board-redesign">
-      {demo && <p className="privacy-hint"><strong>내 데모 복사본</strong> · {member.name}의 목표와 활동 기록을 바꿔 보세요. 변경 내용은 이 브라우저의 복사본에 저장됩니다.</p>}
+      {demo && <p className="privacy-hint"><strong>내 데모 복사본</strong> · {member.name}의 목표와 활동 기록을 바꿔 보세요. 이 탭을 닫고 다시 들어오면 원본에서 새로 시작해요.</p>}
       <div className="headline-row">
         <div className="page-heading"><span className="date-caption">{periodLabel(today, "daily")}</span><h1>{screen === "analysis" ? "기록 분석" : screen === "calendar" ? "사람별 기록 달력" : screen === "activity" ? "모임 활동" : "함께하는 목표"}</h1>{screen === "goals" && member && <button type="button" className="subtle-button today-record-button" disabled={loading || saving} onClick={openQuickRecord}><Plus size={16}/> 오늘 기록</button>}</div>
         {member?.name.startsWith("방문자-") && <div className="top-actions"><DemoEntryLink className="primary-button" /><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }}><Users size={17}/> 내 이름 설정</button><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDialog("connect"); }}><Users size={17}/> 기존 기록 연결</button></div>}
@@ -608,7 +608,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
           <ActivityFeed demo={demo} activities={activities.slice(0, 3)} compact loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 활동을 볼 수 있어요." : activityError}/>
           </>}
           <div className="board-bottom">
-            <div><strong>{demo ? "데모 공유하기" : "친구와 함께하기"}</strong><span>{demo ? "친구가 이 링크를 열면 친구의 브라우저에 별도 복사본이 열려요." : "모임 코드와 링크를 공유해 같은 목표에 참여하세요."}</span></div>
+            <div><strong>{demo ? "데모 공유하기" : "친구와 함께하기"}</strong><span>{demo ? "친구가 이 링크를 열면 원본 시연 모임에서 새로 시작해요." : "모임 코드와 링크를 공유해 같은 목표에 참여하세요."}</span></div>
             <div className="board-bottom-actions">
               {!demo && <span className="code-label">모임 코드 {group?.inviteCode}</span>}
               <button className="subtle-button" onClick={async () => {

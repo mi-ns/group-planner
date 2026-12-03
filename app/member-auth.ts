@@ -1,4 +1,5 @@
 import { env } from "@/lib/runtime";
+import { withDemoTab } from "@/lib/demo-tab";
 import { DEMO_BOARD_HEADER } from "@/lib/planner-path";
 import { cookies, headers } from "next/headers";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -8,16 +9,17 @@ const SESSION_DAYS = 30;
 const DB = env.DB!;
 
 export type MemberSession = { groupId: string; userId: string; name: string };
-type PublicDemoContext = { member: MemberSession; approvedRequest?: Request };
+type PublicDemoContext = { member: MemberSession; approvedRequest?: Request; tabId: string | null };
 const publicDemoSession = new AsyncLocalStorage<PublicDemoContext>();
 
 // Only the /demo API dispatcher enters this context, after resolving the seed member.
-export function withPublicDemoSession<T>(member: MemberSession, handler: () => T, approvedRequest?: Request): T {
-  return publicDemoSession.run({ member, approvedRequest }, handler);
+export function withPublicDemoSession<T>(member: MemberSession, handler: () => T, approvedRequest?: Request, tabId: string | null = null): T {
+  return publicDemoSession.run({ member, approvedRequest, tabId }, handler);
 }
 
 export function memberPhotoUrl(path: string) {
-  return publicDemoSession.getStore() ? `/demo${path}` : path;
+  const demo = publicDemoSession.getStore();
+  return demo ? withDemoTab(`/demo${path}`, demo.tabId) : path;
 }
 
 function hex(bytes: Uint8Array) {

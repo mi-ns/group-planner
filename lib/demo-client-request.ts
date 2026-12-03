@@ -1,4 +1,5 @@
 import { readApiResponse } from "./api-response";
+import { isDemoTab, withDemoTab } from "./demo-tab";
 
 // Exact relative paths keep browser proofs within the public demo.
 const protectedMethods = new Map<string, readonly string[]>([
@@ -12,11 +13,11 @@ const protectedMethods = new Map<string, readonly string[]>([
 ]);
 
 type Proof = { proof: string; expiresAt: number };
-let cached: Proof | undefined;
-let issuing: Promise<Proof | undefined> | undefined;
+type ProofCache = { tab: string; cached?: Proof; issuing?: Promise<Proof | undefined> };
+let activeCache: ProofCache | undefined;
 
-async function issueProof(): Promise<Proof> {
-  const response = await fetch("/demo/api/browser-session", {
+async function issueProof(tab: string): Promise<Proof> {
+  const response = await fetch(withDemoTab("/demo/api/browser-session", tab), {
     headers: { Accept: "application/json", "X-Planner-Demo-Client": "1" },
     credentials: "same-origin",
     mode: "same-origin",
@@ -32,18 +33,25 @@ async function issueProof(): Promise<Proof> {
   return { proof: result.proof, expiresAt: result.expiresAt };
 }
 
-async function getProof(): Promise<Proof | undefined> {
-  if (cached && cached.expiresAt > Date.now() + 1000) return cached;
-  issuing ??= issueProof().then(session => {
-    cached = session;
+async function getProof(cache: ProofCache): Promise<Proof | undefined> {
+  if (cache.cached && cache.cached.expiresAt > Date.now() + 1000) return cache.cached;
+  cache.issuing ??= issueProof(cache.tab).then(session => {
+    cache.cached = session;
     return session;
-  }).catch(() => undefined).finally(() => { issuing = undefined; });
-  return issuing;
+  }).catch(() => undefined).finally(() => { cache.issuing = undefined; });
+  return cache.issuing;
 }
 
 export async function demoClientRequest(path: string, init: RequestInit): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
-  if (!protectedMethods.get(path)?.includes(method)) return fetch(path, init);
+  // Only exact relative demo endpoints can receive a browser proof.
+  const pathname = path.split(/[?#]/, 1)[0];
+  if (!protectedMethods.get(pathname)?.includes(method)) return fetch(path, init);
+  const tabs = new URL(path, window.location.origin).searchParams.getAll("tab");
+  const tab = tabs[0];
+  if (tabs.length !== 1 || !isDemoTab(tab)) throw new Error("데모를 다시 열어 주세요.");
+  if (activeCache?.tab !== tab) activeCache = { tab };
+  const cache = activeCache;
 
   const send = (session?: Proof) => {
     init.signal?.throwIfAborted();
@@ -57,7 +65,7 @@ export async function demoClientRequest(path: string, init: RequestInit): Promis
   };
 
   init.signal?.throwIfAborted();
-  const original = await getProof();
+  const original = await getProof(cache);
   const response = await send(original);
   if (!original || response.status !== 403) return response;
   const failure = await response.clone().json().catch(() => null);
@@ -65,7 +73,7 @@ export async function demoClientRequest(path: string, init: RequestInit): Promis
 
   // The dispatcher returns this code only before invoking the mutation handler.
   init.signal?.throwIfAborted();
-  if (cached === original) cached = undefined;
-  const renewed = await getProof();
+  if (cache.cached === original) cache.cached = undefined;
+  const renewed = await getProof(cache);
   return renewed ? send(renewed) : response;
 }

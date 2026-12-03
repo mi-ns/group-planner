@@ -128,7 +128,7 @@ async function publicApi(request: Request, path: string, at: (stage: string) => 
   }
 
   at("demo.member");
-  const user = await getPublicDemoMember();
+  const user = await getPublicDemoMember(request);
   if (!user) return failure("데모 복사본을 찾을 수 없습니다. 쿠키를 허용하고 데모를 다시 열어 주세요.", 403);
 
   if (!originApproved) {
@@ -138,7 +138,7 @@ async function publicApi(request: Request, path: string, at: (stage: string) => 
   }
   at("handler");
   // Share the completed CSRF check only with the same request in this demo handler.
-  const response = await withPublicDemoSession(user, () => handler(request), method === "GET" ? undefined : request);
+  const response = await withPublicDemoSession(user, () => handler(request), method === "GET" ? undefined : request, new URL(request.url).searchParams.get("tab"));
   response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
