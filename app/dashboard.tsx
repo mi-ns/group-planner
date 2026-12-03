@@ -590,7 +590,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
           <p className="footer-note">일일 기록은 한국 시간 자정, 주간은 월요일, 월간은 매월 1일에 새 회차가 시작됩니다.</p>
         </>}
       </>}
-      {demo && <ProjectFooter />}
+      <ProjectFooter />
     </main>
 
     <Dialog open={completionPeriod !== null} onOpenChange={open => { if (!open) setCompletionPeriod(null); }}><DialogContent className="form-dialog completion-checklist-dialog"><DialogHeader><DialogTitle>{completionPeriod ? `${labels[completionPeriod]} 목표 체크리스트` : "목표 체크리스트"}</DialogTitle><DialogDescription>{completionPeriod ? periodLabel(today, completionPeriod) : ""} · {selectedCompletion?.done ?? 0}/{selectedCompletion?.total ?? 0}개 달성</DialogDescription></DialogHeader>
