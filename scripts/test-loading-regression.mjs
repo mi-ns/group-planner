@@ -133,7 +133,7 @@ for (const who of ['지우', '민서', '하린']) {
     assert.equal(response.status, 200);
     const actual = await response.json(); newCount = statements.length;
     if (expected) assert.deepEqual(actual, expected);
-    assert.equal(snapshot(), before, 'Board GET must not mutate records, credentials, or sessions');
+    assert.ok(snapshot() === before, 'Board GET must not mutate records, credentials, or sessions');
     assert.ok(statements.every(q => /^SELECT\b/i.test(q.trim())), 'Board GET should only read');
     assert.equal(actual.members.find(m => m.userId === demo + '-member-0').avatar, 'dog');
     assert.equal(actual.goals.some(g => g.userId === demo + '-member-4'), who === '하린');
@@ -204,9 +204,70 @@ assert.equal((await demoApi.POST(demoUiPost('/demo/api/posts', {}), demoPostsPat
 assert.equal(cookie, personalCookie);
 console.log('PASS: demo daily steps persist with or without browser origin metadata; other routes retain their origin checks');
 
+const ticketApi = await api('app/demo/api/record-ticket/route.ts');
+const ticketResponse = await ticketApi.GET(new Request(base + '/demo/api/record-ticket'));
+assert.equal(ticketResponse.status, 200);
+assert.match(ticketResponse.headers.get('cache-control') ?? '', /(?:^|,\s*)no-store\b/i);
+const { ticket } = await ticketResponse.json();
+assert.ok(typeof ticket === 'string' && ticket.length > 0);
+const ticketRecord = {
+  action: 'saveDayRecords', groupId: demo, userId: demoAccount.member.userId, date: today,
+  entries: [{ scope: 'personal', goalId: demoGoal.id, amount: 3000 }], _demoRecordTicket: ticket,
+};
+function ticketRequest(body, headers = {}, path = demoBoardUrl) {
+  return new Request(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+  });
+}
+const sendTicketRecord = (body, headers) => demoApi.POST(ticketRequest(body, headers), demoBoardPath);
+const ticketSaveCases = [
+  [2400, { Origin: 'null' }],
+  [2500, { Origin: 'null', Referer: base + '/demo' }],
+  [2600, { Origin: 'https://preview.example', Referer: 'https://preview.example/demo' }],
+  [2700, { Referer: 'https://preview.example/demo' }],
+  [2800, { 'Sec-Fetch-Site': 'same-site' }],
+  [2900, { 'Sec-Fetch-Site': 'none' }],
+  [3000, {}],
+  [3000, {}],
+];
+for (const [amount, headers] of ticketSaveCases) {
+  const entries = [{ ...ticketRecord.entries[0], amount }];
+  assert.equal((await sendTicketRecord({ ...ticketRecord, entries }, headers)).status, 200);
+  const records = (await readDemoBoard()).checkins.filter(c => c.goalId === demoGoal.id && c.date === today);
+  assert.deepEqual(records.map(c => c.amount), [amount], 'A repeated save must leave exactly one absolute daily value');
+}
+const { issueDemoRecordTicket } = await api('lib/demo-record-ticket.ts');
+const expiredTicket = await issueDemoRecordTicket(demoAccount.member, Date.now() - 86400000);
+assert.ok(typeof expiredTicket === 'string' && expiredTicket.length > 0);
+const beforeDeniedWrites = snapshot();
+const deniedRecord = { ...ticketRecord, entries: [{ ...ticketRecord.entries[0], amount: 4000 }] };
+for (const [candidate, code] of [[undefined, 'DEMO_ORIGIN'], [expiredTicket, 'DEMO_RECORD_TICKET_EXPIRED']]) {
+  const response = await sendTicketRecord({ ...deniedRecord, _demoRecordTicket: candidate });
+  assert.equal(response.status, 403);
+  const error = await response.json();
+  assert.equal(error.code, code);
+  assert.match(error.requestId ?? '', /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+  assert.equal(response.headers.get('x-request-id'), error.requestId);
+}
+for (const changes of [
+  { _demoRecordTicket: 'invalid-fixture' }, { groupId: regular.groupId }, { userId: demo + '-member-0' },
+  { entries: [{ scope: 'personal', goalId: 'unknown-fixture-goal', amount: 3000 }] },
+  { action: 'addGoal', title: demoStepsTitle, period: 'daily', target: 7000, unit: '보', visibility: 'private' },
+]) {
+  assert.equal((await sendTicketRecord({ ...deniedRecord, ...changes })).status, 403);
+}
+assert.equal((await demoApi.POST(ticketRequest(ticketRecord, {}, '/demo/api/posts'), demoPostsPath)).status, 403);
+assert.ok(snapshot() === beforeDeniedWrites, 'Rejected tickets and out-of-scope requests must leave the database unchanged');
+assert.equal((await (await member.GET()).json()).member.userId, regular.userId);
+assert.equal(cookie, personalCookie);
+console.log('PASS: public record tickets support dated saves and retries while enforcing expiry, member, goal and route boundaries');
+
 let r = await board.POST(post('/api/board', { action: 'addGoal', groupId: regular.groupId, title: '테스트 러닝', period: 'daily', target: 2.5, unit: 'km', visibility: 'private' }));
 assert.equal(r.status, 200);
 const goal = (await (await getBoard()).json()).goals[0];
+const privateRecord = { ...ticketRecord, groupId: regular.groupId, userId: regular.userId, entries: [{ scope: 'personal', goalId: goal.id, amount: 1.2 }] };
+assert.equal((await board.POST(ticketRequest(privateRecord, {}, '/api/board'))).status, 403);
+assert.equal((await (await getBoard()).json()).checkins.length, 0);
 r = await board.POST(post('/api/board', { action: 'saveDayRecords', groupId: regular.groupId, userId: regular.userId, date: today, entries: [{ scope: 'personal', goalId: goal.id, amount: 1.2 }] }));
 assert.equal(r.status, 200);
 assert.equal((await (await getBoard()).json()).checkins[0].amount, 1.2);

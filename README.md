@@ -108,4 +108,8 @@ Vercel·Turso·Blob의 사용량 한도와 요금은 각 계정에서 확인하�
 
 공식 문서: [Vercel Next.js](https://vercel.com/docs/frameworks/full-stack/nextjs), [Vercel Blob](https://vercel.com/docs/vercel-blob), [Turso](https://docs.turso.tech/).
 
+### 데모 기록 저장 문의
 
+데모의 기록 저장 오류에 표시된 **문의 번호**로 Vercel의 그룹 플래너 프로젝트에서 Runtime Logs를 검색합니다. `[demo-board-save-failed]` 항목의 `requestId`가 같은 기록에서 응답 상태, 거절 사유, 브라우저가 전달한 출처 정보의 유무와 일치 여부를 확인할 수 있습니다. 목록에서 당시 배포와 발생 시간을 함께 확인하세요.
+
+서버가 응답하기 전에 연결이 끊기면 화면에 저장 여부를 확인할 수 없다는 안내가 나옵니다. 입력값을 유지하고 있으므로 연결이 돌아오면 해당 날짜의 기록을 확인한 뒤 다시 저장할 수 있습니다.

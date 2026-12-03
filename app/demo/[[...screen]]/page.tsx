@@ -5,6 +5,7 @@ import { getPublicDemoMember } from "@/app/demo-group";
 import Achievements from "@/components/achievements";
 import WatchLink from "@/components/watch-link";
 import { getBoardForMember } from "@/lib/board-data";
+import { issueDemoRecordTicket } from "@/lib/demo-record-ticket";
 
 export const dynamic = "force-dynamic";
 
@@ -33,13 +34,21 @@ export default async function DemoPage({ params }: { params: Promise<{ screen?: 
   if (view === "achievements") return <Achievements demo user={member} />;
   if (view === "watch-link") return <WatchLink demo />;
 
-  const initialBoard = await getBoardForMember(member);
+  const [initialBoard, initialDemoRecordTicket] = await Promise.all([
+    getBoardForMember(member),
+    issueDemoRecordTicket(member).catch(() => {
+      // An already-authenticated same-origin save can still use the normal demo path.
+      console.warn("[demo-record-ticket] Could not prepare an initial ticket");
+      return undefined;
+    }),
+  ]);
   return (
     <Dashboard
       demo
       user={{ id: member.userId, groupId: member.groupId, name: member.name }}
       screen={view}
       initialBoard={initialBoard}
+      initialDemoRecordTicket={initialDemoRecordTicket}
     />
   );
 }

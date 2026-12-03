@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { DEMO_BOARD_HEADER, plannerPath } from "@/lib/planner-path";
+import { isRecordSave, postDemoRecord } from "@/lib/post-demo-record";
 import loginStyles from "./login.module.css";
 import { ArrowRight, Bell, Camera, Check, Copy, LockKeyhole, Pencil, Plus, RotateCw, Sparkles, Trash2, Users, X, Megaphone, Crown } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -76,6 +77,7 @@ type DashboardProps = {
   screen?: Screen;
   demo?: boolean;
   initialBoard?: Board;
+  initialDemoRecordTicket?: string;
 };
 
 function ProjectFooter() {
@@ -91,7 +93,7 @@ function ProjectFooter() {
   );
 }
 
-export default function Dashboard({ user, screen: initialScreen = "goals", demo = false, initialBoard }: DashboardProps) {
+export default function Dashboard({ user, screen: initialScreen = "goals", demo = false, initialBoard, initialDemoRecordTicket }: DashboardProps) {
   const [screen, setScreen] = useState(initialScreen);
   function navigate(next: Screen) {
     if (next === screen) return;
@@ -110,6 +112,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
   const [completionPeriod, setCompletionPeriod] = useState<"daily" | "weekly" | "monthly" | null>(null);
   const [member, setMember] = useState(user);
   const tokenRef = useRef("");
+  const demoRecordTicket = useRef(initialDemoRecordTicket);
   const [board, setBoard] = useState<Board>(initialBoard ?? { groups: [], members: [], goals: [], checkins: [], sharedGoals: [], sharedParticipants: [], sharedCheckins: [], calendarRecords: [], today: "" });
   const [groupId, setGroupId] = useState(user?.groupId ?? "");
   const [calendarMonth, setCalendarMonth] = useState(() => kstToday().slice(0, 7));
@@ -277,6 +280,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
   function postBoard(payload: Record<string, unknown>) {
     const headers: Record<string, string> = { ...authHeaders(), "Content-Type": "application/json" };
     if (demo) headers[DEMO_BOARD_HEADER] = "1";
+    if (demo && isRecordSave(payload.action)) return postDemoRecord(payload, headers, member?.id, demoRecordTicket);
     return fetch(plannerPath("/api/board", demo), {
       method: "POST",
       mode: "same-origin",

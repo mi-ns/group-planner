@@ -8,11 +8,12 @@ const SESSION_DAYS = 30;
 const DB = env.DB!;
 
 export type MemberSession = { groupId: string; userId: string; name: string };
-const publicDemoSession = new AsyncLocalStorage<MemberSession>();
+type PublicDemoContext = { member: MemberSession; approvedRecordRequest?: Request };
+const publicDemoSession = new AsyncLocalStorage<PublicDemoContext>();
 
 // Only the /demo API dispatcher enters this context, after resolving the seed member.
-export function withPublicDemoSession<T>(member: MemberSession, handler: () => T): T {
-  return publicDemoSession.run(member, handler);
+export function withPublicDemoSession<T>(member: MemberSession, handler: () => T, approvedRecordRequest?: Request): T {
+  return publicDemoSession.run({ member, approvedRecordRequest }, handler);
 }
 
 export function memberPhotoUrl(path: string) {
@@ -36,7 +37,7 @@ export const newSalt = () => randomHex(16);
 
 export async function getMemberSession(): Promise<MemberSession | null> {
   const demo = publicDemoSession.getStore();
-  if (demo) return demo;
+  if (demo) return demo.member;
   const authorization = (await headers()).get("authorization");
   const bearer = authorization?.startsWith("Bearer ") ? authorization.slice(7) : null;
   const token = bearer || (await cookies()).get(COOKIE)?.value;
@@ -65,6 +66,7 @@ export async function clearMemberSession() {
 }
 
 export async function sameOrigin(request: Request, publicDemo = Boolean(publicDemoSession.getStore())) {
+  if (publicDemoSession.getStore()?.approvedRecordRequest === request) return true;
   const origin = request.headers.get("origin");
   // Next.js may use an internal server URL behind Vercel.
   const url = new URL(request.url);

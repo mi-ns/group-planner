@@ -10,6 +10,10 @@ const AVATARS = ["dog", "fox", "rabbit", "bear", "penguin"];
 const user = (i: number) => `${GROUP}-member-${i}`;
 let pendingInitialization: Promise<void> | undefined;
 
+export function isPublicDemoMember(member: MemberSession) {
+  return member.groupId === GROUP && member.userId === user(1) && member.name === PEOPLE[1];
+}
+
 export async function getPublicDemoMember(): Promise<MemberSession | null> {
   const db = env.DB!;
   const findMember = () => db.prepare(`
