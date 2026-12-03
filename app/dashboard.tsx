@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
+import { plannerPath } from "@/lib/planner-path";
 import loginStyles from "./login.module.css";
 import { ArrowRight, Bell, Camera, Check, Copy, LockKeyhole, Pencil, Plus, RotateCw, Sparkles, Trash2, Users, X, Megaphone, Crown } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -32,7 +34,7 @@ type SharedGoal = { id: string; creatorId: string; title: string; icon: string |
 type SharedParticipant = { goalId: string; userId: string; name: string; target: number | null; joinedAt: string };
 type SharedCheckin = Checkin & { userId: string };
 type Period = "daily" | "weekly" | "monthly" | "meeting";
-type Board = { linkedUserIds?: string[]; notice?: {body: string; authorId: string; updatedAt: string} | null; groups: Group[]; members: Member[]; goals: Goal[]; checkins: Checkin[]; sharedGoals: SharedGoal[]; sharedParticipants: SharedParticipant[]; sharedCheckins: SharedCheckin[]; calendarRecords: CalendarRecord[]; today: string };
+export type Board = { linkedUserIds?: string[]; notice?: {body: string; authorId: string; updatedAt: string} | null; groups: Group[]; members: Member[]; goals: Goal[]; checkins: Checkin[]; sharedGoals: SharedGoal[]; sharedParticipants: SharedParticipant[]; sharedCheckins: SharedCheckin[]; calendarRecords: CalendarRecord[]; today: string };
 const STEPS_SHOWCASE_ID = "steps-watch-8bf216a56cf521416b8dc043df70e99b";
 const kstToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const kstTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
@@ -68,22 +70,47 @@ function periodLabel(day: string, period: Period) {
   return `${monday.getMonth() + 1}월 ${monday.getDate()}일 시작하는 주`;
 }
 
-export default function Dashboard({ user, screen: initialScreen = "goals" }: { user: { id: string; name: string; groupId: string } | null; screen?: "goals" | "calendar" | "activity" | "analysis" }) {
+type Screen = "goals" | "calendar" | "activity" | "analysis";
+type DashboardProps = {
+  user: { id: string; name: string; groupId: string } | null;
+  screen?: Screen;
+  demo?: boolean;
+  initialBoard?: Board;
+};
+
+function ProjectFooter() {
+  return (
+    <footer className={loginStyles.projectFooter}>
+      <p>그룹 플래너는 모임원이 공동 목표 안에서 각자의 목표량을 정하고 달성률을 공유하는 도구입니다.</p>
+      <div>
+        <span>기획·제작 minseo</span>
+        <a href="mailto:sseo2021@naver.com">문의 sseo2021@naver.com</a>
+        <a href="/privacy">개인정보 처리방침</a>
+      </div>
+    </footer>
+  );
+}
+
+export default function Dashboard({ user, screen: initialScreen = "goals", demo = false, initialBoard }: DashboardProps) {
   const [screen, setScreen] = useState(initialScreen);
-  function navigate(next: "goals" | "calendar" | "activity" | "analysis") {
+  function navigate(next: Screen) {
     if (next === screen) return;
-    window.history.pushState(null, "", next === "goals" ? "/" : `/${next}`);
+    window.history.pushState(null, "", plannerPath(next === "goals" ? "/" : `/${next}`, demo));
     setScreen(next); window.scrollTo(0, 0);
   }
   useEffect(() => {
-    const sync = () => setScreen(window.location.pathname === "/analysis" ? "analysis" : window.location.pathname === "/calendar" ? "calendar" : window.location.pathname === "/activity" ? "activity" : "goals");
+    const sync = () => {
+      const path = window.location.pathname;
+      const next = (["analysis", "calendar", "activity"] as const).find(name => path === plannerPath(`/${name}`, demo));
+      setScreen(next ?? "goals");
+    };
     window.addEventListener("popstate", sync);
     return () => window.removeEventListener("popstate", sync);
-  }, []);
+  }, [demo]);
   const [completionPeriod, setCompletionPeriod] = useState<"daily" | "weekly" | "monthly" | null>(null);
   const [member, setMember] = useState(user);
   const tokenRef = useRef("");
-  const [board, setBoard] = useState<Board>({ groups: [], members: [], goals: [], checkins: [], sharedGoals: [], sharedParticipants: [], sharedCheckins: [], calendarRecords: [], today: "" });
+  const [board, setBoard] = useState<Board>(initialBoard ?? { groups: [], members: [], goals: [], checkins: [], sharedGoals: [], sharedParticipants: [], sharedCheckins: [], calendarRecords: [], today: "" });
   const [groupId, setGroupId] = useState(user?.groupId ?? "");
   const [calendarMonth, setCalendarMonth] = useState(() => kstToday().slice(0, 7));
   const [selectedDate, setSelectedDate] = useState(kstToday);
@@ -132,7 +159,8 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   const [sortMode, setSortMode] = useState<"newest" | "title">("newest");
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const hasServerBoard = useRef(Boolean(initialBoard));
+  const [loading, setLoading] = useState(!initialBoard);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [accessRevoked, setAccessRevoked] = useState(false);
@@ -142,11 +170,12 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   const group = board.groups.find(g => g.id === groupId);
   const today = board.today || kstToday();
 
-  const authHeaders = (): Record<string, string> => {
+  const authHeaders = useCallback((): Record<string, string> => {
+    if (demo) return { Accept: "application/json" };
     let token = "";
     try { token = tokenRef.current || localStorage.getItem("harumate_guest_token") || ""; } catch { token = tokenRef.current; }
     return token ? { Accept: "application/json", Authorization: `Bearer ${token}` } : { Accept: "application/json" };
-  };
+  }, [demo]);
 
   const loadActivities = useCallback(async (selected: string, reset = false) => {
     if (postPagedRef.current && !reset) return;
@@ -154,14 +183,14 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     if (!selected || !member || member.name.startsWith("방문자-")) { setActivities([]); setActivityLoading(false); return; }
     const author = postAuthorRef.current;
     try {
-      const response = await fetch(`/api/posts${author ? `?author=${encodeURIComponent(author)}` : ""}`, { headers: authHeaders(), cache: "no-store" });
+      const response = await fetch(plannerPath(`/api/posts${author ? `?author=${encodeURIComponent(author)}` : ""}`, demo), { headers: authHeaders(), cache: "no-store" });
       const data = await readApiResponse(response) as { activities?: Activity[]; nextCursor?: string | null; error?: string };
       if (!response.ok) throw new Error(data.error || "활동을 불러오지 못했습니다.");
       if (author !== postAuthorRef.current) return;
       setActivities(data.activities ?? []); setNextPostCursor(data.nextCursor ?? null); setActivityError("");
     } catch (cause) { if (author === postAuthorRef.current) setActivityError(cause instanceof Error ? cause.message : "활동을 불러오지 못했습니다."); }
     finally { if (author === postAuthorRef.current) setActivityLoading(false); }
-  }, [member]);
+  }, [member, demo, authHeaders]);
   function selectPostAuthor(author: string) {
     postAuthorRef.current = author; setPostAuthor(author);
     setActivities([]); setNextPostCursor(null); setActivityError(""); setActivityLoading(true);
@@ -172,7 +201,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     setActivityLoading(true);
     const author = postAuthorRef.current;
     try {
-      const response = await fetch(`/api/posts?before=${encodeURIComponent(nextPostCursor)}${author ? `&author=${encodeURIComponent(author)}` : ""}`, { headers: authHeaders(), cache: "no-store" });
+      const response = await fetch(plannerPath(`/api/posts?before=${encodeURIComponent(nextPostCursor)}${author ? `&author=${encodeURIComponent(author)}` : ""}`, demo), { headers: authHeaders(), cache: "no-store" });
       const data = await readApiResponse(response) as { activities?: Activity[]; nextCursor?: string | null; error?: string };
       if (!response.ok) throw new Error(data.error || "게시물을 불러오지 못했습니다.");
       if (author !== postAuthorRef.current) return;
@@ -186,17 +215,17 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   // entering a group does not fetch the same posts a second time.
   useEffect(() => { postAuthorRef.current = ""; postPagedRef.current = false; setPostAuthor(""); setActivities([]); setNextPostCursor(null); setActivityError(""); setActivityLoading(true); }, [groupId, loadActivities]);
   useEffect(() => {
+    if (demo) return;
     try { setReminderEnabled(localStorage.getItem("harumate_reminder") === "on"); } catch { /* Storage may be disabled. */ }
-  }, []);
-
+  }, [demo]);
 
   useEffect(() => {
-    if (user) return;
+    if (user || demo) return;
     let cancelled = false;
     async function enter() {
       try {
         const headers = authHeaders();
-        let response = await fetch("/api/member", { headers, cache: "no-store" });
+        let response = await fetch(plannerPath("/api/member", demo), { headers, cache: "no-store" });
         let data = await readApiResponse(response) as { member?: { userId: string; name: string; groupId: string } | null; token?: string; error?: string };
         if (!response.ok) throw new Error(data.error || "연결 상태를 확인하지 못했습니다.");
         if (!data.member || data.member.name.startsWith("방문자-")) { if (!cancelled) setLoading(false); return; }
@@ -206,23 +235,27 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     }
     void enter();
     return () => { cancelled = true; };
-  }, [user]);
+  }, [user, demo, authHeaders]);
 
   const load = useCallback(async (selected: string, quiet = false, refreshActivities = true) => {
     if (!member) return;
     if (!quiet) { setLoading(true); setError(""); }
     try {
-      const response = await fetch(`/api/board?groupId=${encodeURIComponent(selected)}&month=${encodeURIComponent(calendarMonth)}`, { headers: authHeaders(), cache: "no-store" });
+      const response = await fetch(plannerPath(`/api/board?groupId=${encodeURIComponent(selected)}&month=${encodeURIComponent(calendarMonth)}`, demo), { headers: authHeaders(), cache: "no-store" });
       const data = await readApiResponse(response) as Board & { error?: string; groupId?: string };
-      if (response.status === 401) {setAccessRevoked(true);setOwnerOpen(false);setDialog(null);setBoard({groups:[],members:[],goals:[],checkins:[],sharedGoals:[],sharedParticipants:[],sharedCheckins:[],calendarRecords:[],today:""});setActivities([]);setError("모임 연결이 해제되었습니다. 다시 참여하려면 모임 코드와 닉네임·PIN을 입력해 주세요.");return;}
+      if (response.status === 401) {setAccessRevoked(true);setOwnerOpen(false);setDialog(null);setBoard({groups:[],members:[],goals:[],checkins:[],sharedGoals:[],sharedParticipants:[],sharedCheckins:[],calendarRecords:[],today:""});setActivities([]);setError(demo ? "공용 데모에 연결하지 못했습니다. 다시 시도해 주세요." : "모임 연결이 해제되었습니다. 다시 참여하려면 모임 코드와 닉네임·PIN을 입력해 주세요.");return;}
       if (!response.ok) throw new Error(data.error);
       setAccessRevoked(false);setBoard(data);
       if (refreshActivities) void loadActivities(selected || data.groups[0]?.id || "");
       if (!selected && data.groups.length) setGroupId(data.groups[0].id);
     } catch (cause) { if (!quiet) setError(cause instanceof Error ? cause.message : "불러오지 못했습니다."); }
     finally { if (!quiet) setLoading(false); }
-  }, [member, calendarMonth, loadActivities]);
-  useEffect(() => { void Promise.resolve().then(() => load(groupId)); }, [load, groupId]);
+  }, [member, calendarMonth, loadActivities, demo, authHeaders]);
+  useEffect(() => {
+    const quiet = hasServerBoard.current;
+    hasServerBoard.current = false;
+    void Promise.resolve().then(() => load(groupId, quiet));
+  }, [load, groupId]);
   useEffect(() => {
     if (!member || !groupId) return;
     let refreshing = false;
@@ -245,7 +278,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     if (saving) return false;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/board", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const response = await fetch(plannerPath("/api/board", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       const data = await readApiResponse(response) as Board & { error?: string; groupId?: string };
       if (!response.ok) throw new Error(data.error);
       if (data.groupId && data.groupId !== groupId) { setGroupId(data.groupId); }
@@ -258,10 +291,10 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   }
 
   async function logout() {
-    if (saving) return;
+    if (demo || saving) return;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/member", {method:"POST",headers:{...authHeaders(),"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});
+      const response = await fetch(plannerPath("/api/member", demo), {method:"POST",headers:{...authHeaders(),"Content-Type":"application/json"},body:JSON.stringify({action:"logout"})});
       const data = await readApiResponse<{error?:string}>(response);
       if (!response.ok) throw Error(data.error || "로그아웃하지 못했습니다.");
       tokenRef.current = "";
@@ -270,12 +303,12 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     } catch (cause) { setError(cause instanceof Error ? cause.message : "로그아웃하지 못했습니다."); setSaving(false); }
   }
   async function changePin() {
-    if (saving) return;
+    if (demo || saving) return;
     setError(""); setPinStatus("");
     if (newPin !== confirmPin) { setError("새 PIN과 확인 값이 일치하지 않습니다."); return; }
     setSaving(true);
     try {
-      const response = await fetch("/api/member", {method:"POST",headers:{...authHeaders(),"Content-Type":"application/json"},body:JSON.stringify({action:"changePin",currentPin,newPin})});
+      const response = await fetch(plannerPath("/api/member", demo), {method:"POST",headers:{...authHeaders(),"Content-Type":"application/json"},body:JSON.stringify({action:"changePin",currentPin,newPin})});
       const data = await readApiResponse<{token?: string; error?: string}>(response);
       if (!response.ok || !data.token) throw Error(data.error || "PIN을 변경하지 못했습니다.");
       tokenRef.current = data.token;
@@ -288,10 +321,10 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     void connectExisting({ code: "DEMOABCD", nickname: "지우", pin: "2026" }, true);
   }
   async function connectExisting(credentials = { code, nickname, pin }, isDemo = false) {
-    if (saving) return;
+    if (demo || saving) return;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/member", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "join", ...credentials }) });
+      const response = await fetch(plannerPath("/api/member", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "join", ...credentials }) });
       const data = await readApiResponse(response) as { member?: { groupId: string; userId: string; name: string }; token?: string; error?: string };
       if (!response.ok || !data.member || !data.token) throw new Error(data.error || "기존 기록에 연결하지 못했습니다.");
       tokenRef.current = data.token;
@@ -306,10 +339,10 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     finally { setSaving(false); }
   }
   async function createGroup() {
-    if (saving) return;
+    if (demo || saving) return;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/member", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "create", groupName: newGroupName, nickname, pin }) });
+      const response = await fetch(plannerPath("/api/member", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "create", groupName: newGroupName, nickname, pin }) });
       const data = await readApiResponse(response) as { member?: { groupId: string; userId: string; name: string }; token?: string; error?: string };
       if (!response.ok || !data.member || !data.token) throw new Error(data.error || "모임을 만들지 못했습니다.");
       tokenRef.current = data.token;
@@ -322,10 +355,10 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     finally { setSaving(false); }
   }
   async function setGuestName() {
-    if (saving) return;
+    if (demo || saving) return;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/member", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "renameGuest", nickname: displayName, pin }) });
+      const response = await fetch(plannerPath("/api/member", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "renameGuest", nickname: displayName, pin }) });
       const data = await readApiResponse(response) as { member?: { name: string }; error?: string };
       if (!response.ok || !data.member) throw new Error(data.error || "이름을 저장하지 못했습니다.");
       setMember(current => current ? { ...current, name: data.member!.name } : current);
@@ -348,10 +381,10 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     setDialog("goal"); setError("");
   }
   async function saveAvatar() {
-    if (saving) return;
+    if (demo || saving) return;
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/member", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "updateAvatar", avatar: avatarDraft }) });
+      const response = await fetch(plannerPath("/api/member", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: "updateAvatar", avatar: avatarDraft }) });
       const data = await readApiResponse(response) as { error?: string };
       if (!response.ok) throw new Error(data.error || "프로필을 저장하지 못했습니다.");
       await load(groupId);
@@ -377,7 +410,7 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
     if (!Number.isFinite(recordAmount) || recordAmount <= 0 || recordAmount > 100000 || Math.abs(recordAmount * 1000 - Math.round(recordAmount * 1000)) > 1e-7) { setError("기록한 양은 0보다 큰 숫자로 소수 셋째 자리까지 입력해 주세요."); return; }
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/board", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: goal.scope === "shared" ? "setSharedRecord" : "setPersonalRecord", groupId, goalId: goal.id, userId: goal.userId, date: savedDate, amount: recordAmount }) });
+      const response = await fetch(plannerPath("/api/board", demo), { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ action: goal.scope === "shared" ? "setSharedRecord" : "setPersonalRecord", groupId, goalId: goal.id, userId: goal.userId, date: savedDate, amount: recordAmount }) });
       const data = await readApiResponse(response) as { error?: string };
       if (!response.ok) throw new Error(data.error || "기록을 저장하지 못했습니다.");
       setSelectedDate(savedDate); setCalendarMonth(savedDate.slice(0, 7)); setDialog(null);
@@ -465,47 +498,46 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   }
   const postRecords = [...board.calendarRecords, ...board.sharedCheckins.map(c => ({ ...c, scope: "shared" })), ...board.checkins.map(c => ({ ...c, scope: "personal", userId: member?.id ?? "" }))];
 
-  if (!member || member.name.startsWith("방문자-")) return <div className="login-shell"><header className="login-header"><a className="brand" href="/"><span className="brand-symbol"><Check size={19} strokeWidth={3}/></span><span>그룹 플래너</span></a><small className={loginStyles.credit}>기획·제작 minseo</small></header><main className="login-page"><section className="login-intro" aria-label="그룹 플래너 소개"><h2>함께 계획하고,<br/>각자의 활동을 기록해요</h2><img className="login-illustration" src="/login-illustration.webp" alt="동물 친구들의 목표 진행도와 별·하트 스탬프가 있는 달력" width={1280} height={1280} fetchPriority="high"/></section><section className="login-card"><h1>{dialog === "createGroup" ? "새 모임 만들기" : "모임에 로그인"}</h1><p className="login-description">{dialog === "createGroup" ? "새 모임을 만들고 친구들과 목표를 공유하세요." : "모임 코드·닉네임·PIN으로 시작하세요."}</p>
-    {dialog !== "createGroup" && (
+  if (!member || member.name.startsWith("방문자-")) return <div className="login-shell"><header className="login-header"><a className="brand" href="/"><span className="brand-symbol"><Check size={19} strokeWidth={3}/></span><span>그룹 플래너</span></a><small className={loginStyles.credit}>기획·제작 minseo</small></header><main className="login-page"><section className="login-intro" aria-label="그룹 플래너 소개"><h2>스터디·운동 모임에서<br/>같은 목표를 각자의 속도로 이뤄요</h2><img className="login-illustration" src="/login-illustration.webp" alt="동물 친구들의 목표 진행도와 별·하트 스탬프가 있는 달력" width={1280} height={1280} fetchPriority="high"/></section><section className="login-card"><h1>{dialog === "createGroup" ? "새 모임 만들기" : "모임에 로그인"}</h1><p className="login-description">{dialog === "createGroup" ? "새 모임을 만들고 친구들과 목표를 공유하세요." : "모임 코드·닉네임·PIN으로 시작하세요."}</p>
       <div className="demo-connect-card">
         <strong>그룹 플래너 미리 체험하기</strong>
-        <p>데모 모임에서 목표를 기록하고 멤버별 달성률과 달력을 확인해 보세요.</p>
-        <button type="button" className="primary-button form-submit" onClick={openDemoConnection} disabled={saving}>
-          <Sparkles size={17} aria-hidden="true" /> {saving ? "연결 중…" : "로그인 없이 데모 체험하기"}
-        </button>
+        <p>로그인 없이 데모 모임에서 활동을 기록하고, 사람마다 다른 목표량과 달성률을 확인해 보세요.</p>
+        <Link className="primary-button form-submit" href="/demo" prefetch={false}>
+          <Sparkles size={17} aria-hidden="true" /> 데모 모임 열기
+        </Link>
         <p>데모 모임 코드: <b>DEMOABCD</b> · 공용 시연 계정(부방장 지우)에서 입력한 기록은 다른 방문자에게도 보입니다.</p>
       </div>
-    )}
     <form onSubmit={e => { e.preventDefault(); void (dialog === "createGroup" ? createGroup() : connectExisting()); }}>
       {dialog === "createGroup" ? <label>모임 이름<input autoFocus required maxLength={40} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="예: 우리의 루틴"/></label> : <label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드" autoComplete="off"/></label>}
       <label>닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="username" placeholder="닉네임을 입력하세요"/><small className="privacy-hint">모임 내 사용자 식별과 기록 공유에 사용됩니다.</small></label><div className="login-pin-row"><label>개인 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="current-password" value={pin} onChange={e => setPin(e.target.value)} placeholder="숫자 4~12자리"/><small className="privacy-hint">본인 인증에 사용되며 해시 형태로 저장됩니다.</small></label></div>
-      <p className="privacy-hint"><a href="/privacy" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a></p>
+      <p className="privacy-hint"><a href="/privacy">개인정보 처리방침</a></p>
       {error && <p className="dialog-error" role="alert">{error}</p>}
       <button className="primary-button form-submit" disabled={saving}>{saving ? "연결 중…" : dialog === "createGroup" ? "모임 만들기" : "로그인"}</button>
     </form><details className="pin-recovery-help"><summary>PIN을 잊으셨나요?</summary><p>방장에게 PIN 재설정을 요청해 주세요. 방장은 ‘방장 관리 → 모임원 관리 → 관리 → PIN 재설정’에서 새 PIN을 설정할 수 있습니다. 받은 PIN으로 로그인한 뒤 내 프로필에서 변경하세요.</p><p>방장 본인의 PIN은 현재 PIN을 알아야 변경할 수 있습니다. 분실 시 자동 복구는 지원하지 않습니다.</p></details><button type="button" className="login-switch" disabled={saving} onClick={() => { setError(""); setPin(""); setDialog(dialog === "createGroup" ? null : "createGroup"); }}>{dialog === "createGroup" ? "기존 모임에 로그인" : "새 모임 만들기"}</button>
-  </section></main></div>;
+  </section></main><ProjectFooter /></div>;
 
   return <div className="site-shell">
     <header className="site-header">
       <div className="header-inner">
-        <a className="brand" href="/" onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0) { e.preventDefault(); navigate("goals"); } }}><span className="brand-symbol"><Check size={19} strokeWidth={3} /></span><span>그룹 플래너</span></a>
-        <div className="header-right"><span className="header-caption">함께 쌓는 작은 성취</span><SiteMenu current={screen} onNavigate={navigate} manageLabel={group?.ownerId === member?.id ? "방장 관리" : "공지 관리"} onManage={(group?.ownerId === member?.id || group?.deputyId === member?.id) && !member?.name.startsWith("방문자-") ? () => setOwnerOpen(true) : undefined}/><button type="button" className="header-profile" aria-label="내 프로필 설정" title="내 프로필 설정" onClick={() => { if (!member) return; if (member.name.startsWith("방문자-")) { setDialog("name"); return; } setAvatarDraft(board.members.find(m => m.userId === member.id)?.avatar === "snoopy" ? "dog" : board.members.find(m => m.userId === member.id)?.avatar ?? null); setError(""); setDialog("profile"); }}><ProfileAvatar name={member?.name ?? "?"} avatar={board.members.find(m => m.userId === member?.id)?.avatar} className="user-pill"/></button></div>
+        <a className="brand" href={plannerPath("/", demo)} onClick={e => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.button === 0) { e.preventDefault(); navigate("goals"); } }}><span className="brand-symbol"><Check size={19} strokeWidth={3} /></span><span>그룹 플래너</span></a>
+        <div className="header-right"><span className="header-caption">함께 쌓는 작은 성취</span><SiteMenu demo={demo} current={screen} onNavigate={navigate} manageLabel={group?.ownerId === member?.id ? "방장 관리" : "공지 관리"} onManage={!demo && (group?.ownerId === member?.id || group?.deputyId === member?.id) && !member?.name.startsWith("방문자-") ? () => setOwnerOpen(true) : undefined}/>{demo ? <Link href="/" prefetch={false} className="subtle-button">데모 나가기</Link> : <button type="button" className="header-profile" aria-label="내 프로필 설정" title="내 프로필 설정" onClick={() => { if (!member) return; if (member.name.startsWith("방문자-")) { setDialog("name"); return; } setAvatarDraft(board.members.find(m => m.userId === member.id)?.avatar === "snoopy" ? "dog" : board.members.find(m => m.userId === member.id)?.avatar ?? null); setError(""); setDialog("profile"); }}><ProfileAvatar name={member?.name ?? "?"} avatar={board.members.find(m => m.userId === member?.id)?.avatar} className="user-pill"/></button>}</div>
       </div>
     </header>
 
     <main className="main-wrap board-redesign">
+      {demo && <p className="privacy-hint"><strong>공용 데모 모임</strong> · 지우로 체험 중입니다. 입력한 기록은 다른 방문자에게도 보입니다.</p>}
       <div className="headline-row">
         <div className="page-heading"><span className="date-caption">{periodLabel(today, "daily")}</span><h1>{screen === "analysis" ? "기록 분석" : screen === "calendar" ? "사람별 기록 달력" : screen === "activity" ? "모임 활동" : "함께하는 목표"}</h1>{screen === "goals" && member && <button type="button" className="subtle-button today-record-button" disabled={loading || saving} onClick={openQuickRecord}><Plus size={16}/> 오늘 기록</button>}</div>
         {member?.name.startsWith("방문자-") && <div className="top-actions"><button type="button" className="primary-button" onClick={openDemoConnection}><Sparkles size={17}/> 데모 체험하기</button><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }}><Users size={17}/> 내 이름 설정</button><button className="subtle-button" onClick={() => { setPendingRecord(null); setError(""); setDialog("connect"); }}><Users size={17}/> 기존 기록 연결</button></div>}
       </div>
 
-      {!member || accessRevoked ? <section className="empty-card"><div className="empty-icon"><Sparkles size={29}/></div><h2>{accessRevoked ? "모임 연결이 해제되었습니다" : "모임을 여는 중입니다…"}</h2>{error && <><p className="dialog-error" role="alert">{error}</p><button className="subtle-button" onClick={() => accessRevoked ? setDialog("connect") : window.location.reload()}>{accessRevoked ? "모임 다시 연결" : "다시 시도"}</button></>}</section> : <>
+      {!member || accessRevoked ? <section className="empty-card"><div className="empty-icon"><Sparkles size={29}/></div><h2>{accessRevoked ? "모임 연결이 해제되었습니다" : "모임을 여는 중입니다…"}</h2>{error && <><p className="dialog-error" role="alert">{error}</p><button className="subtle-button" onClick={() => accessRevoked && !demo ? setDialog("connect") : window.location.reload()}>{accessRevoked && !demo ? "모임 다시 연결" : "다시 시도"}</button></>}</section> : <>
         {board.notice && <details className="group-notice"><summary><Megaphone size={18}/><strong>모임 공지</strong><span>{board.notice.body.split("\n")[0]}</span></summary><div>{board.notice.body}</div></details>}
         {notice && <div className="trash-notice-banner" role="status"><span>{notice}</span><button onClick={() => setTrashOpen(true)}>휴지통 보기</button><button aria-label="안내 닫기" onClick={() => setNotice("")}><X size={16}/></button></div>}
         {error && <div className="error-banner" role="alert">{error}<button aria-label="오류 닫기" onClick={() => setError("")}><X size={16}/></button></div>}
         {loading && !board.groups.length ? <div className="empty-card">모임을 불러오는 중입니다…</div> : !board.groups.length ? <section className="empty-card first-group"><div className="empty-icon"><Sparkles size={29}/></div><h2>모임을 불러오지 못했습니다</h2><button className="subtle-button" onClick={() => void load(groupId)}>다시 시도</button></section> : <>
           <div className="board-utility"><div className="group-identity"><Users size={17}/><strong>{group?.name}</strong><span>{activeMembers.filter(m => !m.name.startsWith("방문자-")).length}명</span></div><div className="board-utility-actions"><button type="button" className="trash-open-button" aria-label="휴지통 열기" title="휴지통" onClick={() => setTrashOpen(true)}><Trash2 size={16}/></button><button className="refresh-button" aria-label="목표 새로고침" title="새로고침" onClick={() => void load(groupId, true)}><RotateCw size={18}/></button></div></div>
-          {screen === "analysis" ? <AnalysisPanel groupId={groupId} viewerId={member.id} authHeaders={authHeaders}/> : screen === "calendar" ? <CalendarPanel month={calendarMonth} selectedDate={selectedDate} today={today} viewerId={member.id} members={activeMembers.filter(m => !m.name.startsWith("방문자-"))} sharedGoals={board.sharedGoals} personalGoals={board.goals} participants={board.sharedParticipants} records={board.calendarRecords} onMonth={month => { setCalendarMonth(month); setSelectedDate(month === today.slice(0, 7) ? today : `${month}-01`); }} onDay={setSelectedDate} canEdit={!member.name.startsWith("방문자-")} saving={saving} onRegister={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }} onSaveStamps={(userId, stampShapes) => act({ action: "setStampShapes", groupId, userId, stampShapes })} onSaveDay={(userId, date, entries) => act({ action: "saveDayRecords", groupId, userId, date, entries })}/> : screen === "activity" ? <ActivityFeed members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} selectedAuthor={postAuthor} onAuthor={selectPostAuthor} activities={activities} loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 게시물을 볼 수 있어요." : activityError} viewerId={member.id} canPost={!member.name.startsWith("방문자-")} goals={postGoals} records={postRecords} authHeaders={authHeaders} onSaved={async () => { postAuthorRef.current = ""; setPostAuthor(""); await loadActivities(groupId, true); await load(groupId, true, false); }} onChanged={(id, reaction) => setActivities(current => reaction ? current.map(item => item.id === id ? { ...item, ...reaction } : item) : current.filter(item => item.id !== id))} nextCursor={nextPostCursor} onMore={morePosts}/> : <>
+          {screen === "analysis" ? <AnalysisPanel groupId={groupId} viewerId={member.id} authHeaders={authHeaders}/> : screen === "calendar" ? <CalendarPanel month={calendarMonth} selectedDate={selectedDate} today={today} viewerId={member.id} members={activeMembers.filter(m => !m.name.startsWith("방문자-"))} sharedGoals={board.sharedGoals} personalGoals={board.goals} participants={board.sharedParticipants} records={board.calendarRecords} onMonth={month => { setCalendarMonth(month); setSelectedDate(month === today.slice(0, 7) ? today : `${month}-01`); }} onDay={setSelectedDate} canEdit={!member.name.startsWith("방문자-")} saving={saving} onRegister={() => { setPendingRecord(null); setError(""); setDisplayName(""); setPin(""); setDialog("name"); }} onSaveStamps={(userId, stampShapes) => act({ action: "setStampShapes", groupId, userId, stampShapes })} onSaveDay={(userId, date, entries) => act({ action: "saveDayRecords", groupId, userId, date, entries })}/> : screen === "activity" ? <ActivityFeed demo={demo} members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} selectedAuthor={postAuthor} onAuthor={selectPostAuthor} activities={activities} loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 게시물을 볼 수 있어요." : activityError} viewerId={member.id} canPost={!member.name.startsWith("방문자-")} goals={postGoals} records={postRecords} authHeaders={authHeaders} onSaved={async () => { postAuthorRef.current = ""; setPostAuthor(""); await loadActivities(groupId, true); await load(groupId, true, false); }} onChanged={(id, reaction) => setActivities(current => reaction ? current.map(item => item.id === id ? { ...item, ...reaction } : item) : current.filter(item => item.id !== id))} nextCursor={nextPostCursor} onMore={morePosts}/> : <>
           {reminderEnabled && !reminderDismissed && Number(kstTime().slice(0, 2)) >= 21 && !board.checkins.some(c => c.date === today) && !board.sharedCheckins.some(c => c.userId === member.id && c.date === today) && <div className="reminder-banner"><Bell size={17}/><span>오늘의 기록을 남겨볼까요? 목표 프로필을 눌러 바로 입력할 수 있어요.</span><button type="button" onClick={() => setReminderDismissed(true)} aria-label="오늘 알림 닫기"><X size={16}/></button></div>}
           {!member.name.startsWith("방문자-") && <div className="goal-completion-summary" aria-label="내 목표 달성 현황">{completionSummary.map(({ period, total, done }) => <button type="button" onClick={() => setCompletionPeriod(period)} aria-haspopup="dialog" key={period} className={`goal-completion-item period-${period}`} title={`${labels[period]} · 내 개인 목표와 참여 중인 모임 목표`} aria-label={`${labels[period]} 목표 ${total ? `${total}개 중 ${done}개 달성` : "없음"}`}><span className="completion-ring"><svg viewBox="0 0 48 48" aria-hidden="true"><circle className="completion-ring-track" cx="24" cy="24" r="20"/><circle className="completion-ring-fill" cx="24" cy="24" r="20" pathLength="100" strokeDasharray="100" strokeDashoffset={total ? 100 - done / total * 100 : 100}/></svg><strong>{total ? `${done}/${total}` : "—"}</strong></span><span className="completion-period">{labels[period]}{total > 0 && done === total && <Check size={13} strokeWidth={2.5} aria-hidden="true"/>}</span></button>)}</div>}
           <nav className="view-tabs" aria-label="목표 종류"><button className={view === "shared" ? "active" : ""} aria-current={view === "shared" ? "page" : undefined} onClick={() => setView("shared")}>모임 목표 <span>{periodSharedGoals.length}</span></button><button className={view === "personal" ? "active" : ""} aria-current={view === "personal" ? "page" : undefined} onClick={() => setView("personal")}>개인 목표 <span>{filteredMyGoals.length}</span></button></nav>
@@ -551,13 +583,14 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
               </SwipeGoal>;
             }) : <div className="list-empty">{goalPeriodFilter === "all" ? "등록한 개인 목표가 없습니다." : "선택한 종류의 개인 목표가 없습니다."}</div>}</div>
           </section>}
-          <ActivityFeed activities={activities.slice(0, 3)} compact loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 활동을 볼 수 있어요." : activityError}/>
+          <ActivityFeed demo={demo} activities={activities.slice(0, 3)} compact loading={activityLoading} error={member.name.startsWith("방문자-") ? "이름을 설정하면 모임 활동을 볼 수 있어요." : activityError}/>
           </>}
           <div className="board-bottom"><div><strong>친구와 함께하기</strong><span>모임 코드와 링크를 공유해 같은 목표에 참여하세요.</span></div><div className="board-bottom-actions"><span className="code-label">모임 코드 {group?.inviteCode}</span><button className="subtle-button" onClick={async () => { try { await navigator.clipboard.writeText(window.location.href); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { setError("복사하지 못했습니다."); } }}>{copied ? <Check size={17}/> : <Copy size={17}/>} {copied ? "복사했어요" : "링크 복사"}</button></div></div>
-          <div className="account-links"><button onClick={() => { setError(""); setCode(""); setNickname(""); setPin(""); setDialog("connect"); }}>다른 계정으로 연결</button><button onClick={() => { setError(""); setNewGroupName(""); setNickname(""); setPin(""); setDialog("createGroup"); }}>새 모임 만들기</button></div>
+          {!demo && <div className="account-links"><button onClick={() => { setError(""); setCode(""); setNickname(""); setPin(""); setDialog("connect"); }}>다른 계정으로 연결</button><button onClick={() => { setError(""); setNewGroupName(""); setNickname(""); setPin(""); setDialog("createGroup"); }}>새 모임 만들기</button></div>}
           <p className="footer-note">일일 기록은 한국 시간 자정, 주간은 월요일, 월간은 매월 1일에 새 회차가 시작됩니다.</p>
         </>}
       </>}
+      {demo && <ProjectFooter />}
     </main>
 
     <Dialog open={completionPeriod !== null} onOpenChange={open => { if (!open) setCompletionPeriod(null); }}><DialogContent className="form-dialog completion-checklist-dialog"><DialogHeader><DialogTitle>{completionPeriod ? `${labels[completionPeriod]} 목표 체크리스트` : "목표 체크리스트"}</DialogTitle><DialogDescription>{completionPeriod ? periodLabel(today, completionPeriod) : ""} · {selectedCompletion?.done ?? 0}/{selectedCompletion?.total ?? 0}개 달성</DialogDescription></DialogHeader>
@@ -566,27 +599,27 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
         return entries.length ? <section key={String(complete)} aria-label={complete ? "완료한 목표" : "아직 완료하지 않은 목표"}><h3>{complete ? "완료" : "미완료"}<span>{entries.length}</span></h3><ul>{entries.map(entry => <li key={entry.id} className={complete ? "complete" : ""}><span className="completion-check-box" aria-hidden="true">{complete && <Check size={14}/>}</span><div><strong>{entry.title}</strong><span>{entry.scope} · {formatValue(entry.amount)} / {formatValue(entry.target)} {entry.unit}</span></div></li>)}</ul></section> : null;
       })}</div> : <p className="completion-checklist-empty">이 주기에 등록된 내 목표가 없습니다.</p>}
     </DialogContent></Dialog>
-    {group && <GroupOwnerPanel open={ownerOpen} viewerId={member?.id ?? ""} onOpenChange={setOwnerOpen} group={group} members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} notice={board.notice?.body ?? ""} authHeaders={authHeaders} onChanged={async () => {await load(groupId, false, false);await loadActivities(groupId,true);}}/>}
+    {!demo && group && <GroupOwnerPanel open={ownerOpen} viewerId={member?.id ?? ""} onOpenChange={setOwnerOpen} group={group} members={activeMembers.filter(person => !person.name.startsWith("방문자-"))} notice={board.notice?.body ?? ""} authHeaders={authHeaders} onChanged={async () => {await load(groupId, false, false);await loadActivities(groupId,true);}}/>}
     <TrashPanel open={trashOpen} onOpenChange={setTrashOpen} authHeaders={authHeaders} onChanged={async () => { await load(groupId, true, false); await loadActivities(groupId, true); }}/>
     <Dialog open={dialog !== null} onOpenChange={open => { if (!open) { setDialog(null); setPendingRecord(null); setError(""); } }}><DialogContent className="form-dialog"><DialogHeader><DialogTitle>{dialog === "connect" ? "기존 기록 연결" : dialog === "name" ? "내 이름 설정" : dialog === "createGroup" ? "새 모임 만들기" : dialog === "pin" ? "PIN 변경" : dialog === "profile" ? "내 프로필" : dialog === "record" ? quickRecordMode ? "오늘 기록" : `${recordGoal?.personName ?? "나"}의 기록` : editingSharedId || editingPersonalId ? "목표 편집" : "목표 만들기"}</DialogTitle><DialogDescription>{dialog === "connect" ? "다른 기기에서 사용하던 모임 코드·닉네임·PIN을 입력하세요." : dialog === "name" ? "닉네임과 숫자 PIN을 등록하면 모임 목표의 기록을 입력할 수 있습니다. 최대 6명까지 참여할 수 있어요." : dialog === "createGroup" ? "모임을 만든 뒤 코드로 친구를 초대할 수 있습니다." : dialog === "pin" ? "현재 PIN을 확인한 뒤 새 PIN으로 변경합니다." : dialog === "profile" ? "내 프로필 사진은 친구들의 목표 카드에도 표시됩니다." : dialog === "record" ? quickRecordMode ? `${periodLabel(today, "daily")} · 목표별로 오늘 기록한 양을 입력하세요.` : `${recordGoal?.title ?? "목표"} · ${recordGoal?.progress == null ? `목표 ${formatValue(recordGoal?.target ?? 0)} ${recordGoal?.unit ?? ""}` : `이번 회차 ${formatValue(recordGoal.progress)} / ${formatValue(recordGoal.target)} ${recordGoal.unit}`}. 실제 수행 날짜와 양을 입력하세요.` : editingSharedId ? "목표 내용과 참여자별 목표량을 수정하세요." : `${currentGroupName}에 목표를 등록합니다.`}</DialogDescription></DialogHeader>
-      {dialog === "connect" && <form onSubmit={e => { e.preventDefault(); void connectExisting(); }}><div className="demo-connect-card"><strong>공용 데모 모임</strong><p>데모 모임 코드: <b>DEMOABCD</b></p><p>별도의 정보 입력 없이 체험할 수 있습니다. 입력 내용은 다른 방문자에게도 보입니다.</p><button type="button" className="primary-button form-submit" onClick={openDemoConnection} disabled={saving}><Sparkles size={17}/> {saving ? "연결 중…" : "로그인 없이 데모 체험하기"}</button></div><label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드"/></label><label>닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)}/></label><label>개인 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} placeholder="숫자 4~12자리"/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>기존 기록 연결</button></form>}
-      {dialog === "name" && <form onSubmit={e => { e.preventDefault(); void setGuestName(); }}><label>닉네임<input autoFocus required maxLength={20} value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="친구에게 보일 이름"/></label><label>개인 PIN (숫자 4~12자리)<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)}/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>이름 저장</button><button type="button" className="change-target" onClick={() => { setCode(group?.inviteCode ?? ""); setNickname(""); setPin(""); setDialog("connect"); }}>이미 목록에 있는 이름으로 참여하기</button></form>}
-      {dialog === "createGroup" && <form onSubmit={e => { e.preventDefault(); void createGroup(); }}><label>모임 이름<input autoFocus required maxLength={40} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="예: 우리의 루틴"/></label><label>내 닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)} placeholder="예: 민준"/></label><label>개인 PIN (숫자 4~12자리)<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)}/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>모임 만들기</button></form>}
-      {dialog === "profile" && member && <form onSubmit={e => { e.preventDefault(); if (!avatarFile) void saveAvatar(); }}>
+      {dialog === "connect" && <form onSubmit={e => { e.preventDefault(); void connectExisting(); }}><div className="demo-connect-card"><strong>공용 데모 모임</strong><p>데모 모임 코드: <b>DEMOABCD</b></p><p>별도의 정보 입력 없이 체험할 수 있습니다. 입력 내용은 다른 방문자에게도 보입니다.</p><button type="button" className="primary-button form-submit" onClick={openDemoConnection} disabled={saving}><Sparkles size={17}/> {saving ? "연결 중…" : "로그인 없이 데모 체험하기"}</button></div><label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드"/></label><label>닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)}/></label><label>개인 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} placeholder="숫자 4~12자리"/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>기존 기록 연결</button></form>}
+      {dialog === "name" && <form onSubmit={e => { e.preventDefault(); void setGuestName(); }}><label>닉네임<input autoFocus required maxLength={20} value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="친구에게 보일 이름"/></label><label>개인 PIN (숫자 4~12자리)<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)}/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>이름 저장</button><button type="button" className="change-target" onClick={() => { setCode(group?.inviteCode ?? ""); setNickname(""); setPin(""); setDialog("connect"); }}>이미 목록에 있는 이름으로 참여하기</button></form>}
+      {dialog === "createGroup" && <form onSubmit={e => { e.preventDefault(); void createGroup(); }}><label>모임 이름<input autoFocus required maxLength={40} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="예: 우리의 루틴"/></label><label>내 닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)} placeholder="예: 민준"/></label><label>개인 PIN (숫자 4~12자리)<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="off" value={pin} onChange={e => setPin(e.target.value)}/></label><p className="privacy-hint">닉네임은 모임 내 사용자 식별과 기록 공유에, PIN은 본인 인증에 사용됩니다. <a href="/privacy">개인정보 처리방침</a></p><button className="primary-button form-submit" disabled={saving}>모임 만들기</button></form>}
+      {!demo && dialog === "profile" && member && <form onSubmit={e => { e.preventDefault(); if (!avatarFile) void saveAvatar(); }}>
         <div className="profile-preview"><ProfileAvatar name={member.name} avatar={avatarDraft} className="profile-preview-image"/><strong>{member.name}</strong></div>
         <div className="profile-image-options">{Object.entries(characterAvatars).map(([key, option]) => <button type="button" key={key} className={avatarDraft === key ? "selected" : ""} onClick={() => { setAvatarFile(null); setAvatarDraft(key); }}><ProfileAvatar name={option.label} avatar={key} className="profile-choice-image"/>{option.label}</button>)}<label><span>내 사진 선택</span><input type="file" accept="image/*" onChange={async e => { const file = e.target.files?.[0]; if (!file) return; try { if (!file.type.startsWith("image/") || file.size > 5_000_000) throw new Error("5MB 이하의 이미지 파일을 선택해 주세요."); setAvatarFile(file); setError(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "이미지를 읽지 못했습니다."); } e.target.value = ""; }}/></label><button type="button" className={avatarDraft === "initials" ? "selected" : ""} onClick={() => { setAvatarFile(null); setAvatarDraft("initials"); }}>기본 글자</button></div>
-        <p className="privacy-hint">프로필 사진은 모임원에게 표시됩니다. 원하지 않는 경우 기본 캐릭터를 사용하세요. <a href="/privacy" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a></p>
+        <p className="privacy-hint">프로필 사진은 모임원에게 표시됩니다. 원하지 않는 경우 기본 캐릭터를 사용하세요. <a href="/privacy">개인정보 처리방침</a></p>
         {avatarFile && <AvatarCropper file={avatarFile} onApply={image => { setAvatarDraft(image); setAvatarFile(null); }} onCancel={() => setAvatarFile(null)}/>}
         <label className="reminder-setting"><input type="checkbox" checked={reminderEnabled} onChange={e => { setReminderEnabled(e.target.checked); setReminderDismissed(false); try { localStorage.setItem("harumate_reminder", e.target.checked ? "on" : "off"); } catch { /* This visit still uses the setting. */ } }}/><span><strong>저녁 기록 알림</strong><small>켜면 오후 9시 이후 사이트를 열었을 때 오늘 기록을 알려드려요.</small></span></label>
         <button className="primary-button form-submit" disabled={saving || !!avatarFile}>{saving ? "저장 중…" : "프로필 저장"}</button><div className="profile-account-actions"><button type="button" className="subtle-button" disabled={saving} onClick={() => {setCurrentPin("");setNewPin("");setConfirmPin("");setPinStatus("");setError("");setDialog("pin");}}>PIN 변경</button><button type="button" className="subtle-button" disabled={saving} onClick={()=>void logout()}>로그아웃</button></div>
       </form>}
-      {dialog === "pin" && <form onSubmit={e=>{e.preventDefault();void changePin();}}><label>현재 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" autoComplete="current-password" value={currentPin} onChange={e=>setCurrentPin(e.target.value)}/></label><label>새 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" maxLength={12} autoComplete="new-password" value={newPin} onChange={e=>setNewPin(e.target.value)} placeholder="숫자 4~12자리"/></label><label>새 PIN 확인<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" maxLength={12} autoComplete="new-password" value={confirmPin} onChange={e=>setConfirmPin(e.target.value)}/></label><button className="primary-button form-submit" disabled={saving}>{saving?"변경 중…":"PIN 변경하기"}</button>{pinStatus&&<p role="status" className="owner-status">{pinStatus}</p>}</form>}
+      {!demo && dialog === "pin" && <form onSubmit={e=>{e.preventDefault();void changePin();}}><label>현재 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" autoComplete="current-password" value={currentPin} onChange={e=>setCurrentPin(e.target.value)}/></label><label>새 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" maxLength={12} autoComplete="new-password" value={newPin} onChange={e=>setNewPin(e.target.value)} placeholder="숫자 4~12자리"/></label><label>새 PIN 확인<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" maxLength={12} autoComplete="new-password" value={confirmPin} onChange={e=>setConfirmPin(e.target.value)}/></label><button className="primary-button form-submit" disabled={saving}>{saving?"변경 중…":"PIN 변경하기"}</button>{pinStatus&&<p role="status" className="owner-status">{pinStatus}</p>}</form>}
       {dialog === "record" && quickRecordMode && member && (todayRecordGoals.length ? <DayEditor goals={todayRecordGoals} writableGoals={todayRecordGoals} selectedRecords={board.calendarRecords.filter(record => record.userId === member.id && record.date === today)} personId={member.id} selectedDate={today} today={today} canEdit saving={saving} onSaveDay={(userId, date, entries) => act({ action: "saveDayRecords", groupId, userId, date, entries })} onRegister={() => setDialog("name")} progress={goal => board.calendarRecords.filter(record => record.userId === member.id && record.scope === goal.scope && record.goalId === goal.id && record.date >= (goal.eventDate || startOfPeriod(today, goal.period)) && record.date <= today).reduce((sum, record) => sum + record.amount, 0)}/> : <div className="quick-record-empty"><p>오늘 기록할 목표가 없습니다.</p><button type="button" className="primary-button" onClick={() => { setQuickRecordMode(false); openSharedGoal(); }}>목표 만들기</button></div>)}
       {dialog === "record" && !quickRecordMode && recordGoal && <form noValidate onSubmit={e => { e.preventDefault(); void saveRecord(); }}>
         {recordGoal.eventDate ? <label>모임 참여<NativeSelect value={recordAmount} onChange={e => setRecordAmount(Number(e.target.value))}><NativeSelectOption value="1">참여했어요</NativeSelectOption></NativeSelect></label> : <><label>기록한 양 ({recordGoal.unit})<input autoFocus required type="number" min="0" max="100000" step="0.1" value={recordAmount || ""} onChange={e => setRecordAmount(Number(e.target.value))}/></label>
         <div className="quick-record" aria-label="빠른 기록">{quickAmounts(recordGoal.unit).map(value => <button type="button" key={value} onClick={() => setRecordAmount(current => Number((current + value).toFixed(3)))}>+{formatValue(value)}{recordGoal.unit}</button>)}</div></>}
         <label>수행 날짜<input required type="date" disabled={!!recordGoal.eventDate} max={today} value={recordDate} onChange={e => { setRecordDate(e.target.value); setRecordAmount(0); }}/></label>
-        {recordGoal.userId === member?.id && (recordGoal.scope === "shared" || board.goals.find(g => g.id === recordGoal.id)?.visibility === "group") && <a className="record-post-link" href={`/activity?goal=${recordGoal.id}&scope=${recordGoal.scope}`}><Camera size={17}/> 사진과 글로 기록하기</a>}
+        {recordGoal.userId === member?.id && (recordGoal.scope === "shared" || board.goals.find(g => g.id === recordGoal.id)?.visibility === "group") && <a className="record-post-link" href={plannerPath(`/activity?goal=${recordGoal.id}&scope=${recordGoal.scope}`, demo)}><Camera size={17}/> 사진과 글로 기록하기</a>}
         <p className="form-hint">{quickRecordMode ? "오늘 기록이 있으면 입력한 총량으로 수정됩니다. 저장하면 프로필 진행도와 달력에도 반영됩니다." : "하루에 하나의 기록이 저장됩니다. 다시 저장하면 그날의 양이 수정됩니다."}</p>
         {recordGoal.scope === "shared" && !recordGoal.eventDate && <button type="button" className="change-target" onClick={() => { const value = window.prompt(`${recordGoal.personName}의 목표량 (${recordGoal.unit})`, String(recordGoal.target)); if (value !== null && /^\d+(?:\.\d{1,3})?$/.test(value.trim()) && Number(value) > 0) void act({ action: "setMySharedTarget", groupId, goalId: recordGoal.id, userId: recordGoal.userId, target: Number(value) }); }}>{recordGoal.personName}의 목표량 변경 <Pencil size={14}/></button>}
         <div className="record-actions">{(recordGoal.scope === "shared" ? board.calendarRecords.some(c => c.scope === "shared" && c.goalId === recordGoal.id && c.userId === recordGoal.userId && c.date === recordDate) || board.sharedCheckins.some(c => c.goalId === recordGoal.id && c.userId === recordGoal.userId && c.date === recordDate) : board.calendarRecords.some(c => c.scope === "personal" && c.goalId === recordGoal.id && c.userId === recordGoal.userId && c.date === recordDate) || board.checkins.some(c => c.goalId === recordGoal.id && c.date === recordDate)) && <button type="button" className="subtle-button" disabled={saving} onClick={() => void act({ action: recordGoal.scope === "shared" ? "deleteSharedRecord" : "deletePersonalRecord", groupId, goalId: recordGoal.id, userId: recordGoal.userId, date: recordDate })}>이 날짜 기록 삭제</button>}<button className="primary-button" disabled={saving || recordDate > today}>{saving ? "저장 중…" : recordDate > today ? "모임 당일부터 기록 가능" : "기록 저장"}</button></div>

@@ -1,4 +1,5 @@
 "use client";
+import { plannerPath } from "@/lib/planner-path";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -11,11 +12,11 @@ import { prepareActivityImage } from "@/lib/prepare-activity-image";
 
 export type Activity = { id: string; userId: string; name: string; avatar: string | null; body: string; scope: "shared" | "personal" | null; goalId: string | null; title: string | null; amount: number | null; unit: string | null; date: string; createdAt: string; photoUrl: string | null; cheers: number; cheered: boolean; comments: number; updatedAt: string | null };
 export type PostGoal = { id: string; scope: "shared" | "personal"; title: string; unit: string; period: string; eventDate?: string | null; earliest: string };
-type Props = { members?: { userId: string; name: string; avatar: string | null }[]; selectedAuthor?: string; onAuthor?: (userId: string) => void; activities: Activity[]; compact?: boolean; loading?: boolean; error?: string; viewerId?: string; canPost?: boolean; goals?: PostGoal[]; records?: { scope: string; goalId: string; userId: string; date: string; amount: number }[]; authHeaders?: () => Record<string, string>; onSaved?: () => Promise<void>; onChanged?: (id: string, reaction: Partial<Activity> | null) => void; nextCursor?: string | null; onMore?: () => Promise<void> };
+type Props = { demo?: boolean; members?: { userId: string; name: string; avatar: string | null }[]; selectedAuthor?: string; onAuthor?: (userId: string) => void; activities: Activity[]; compact?: boolean; loading?: boolean; error?: string; viewerId?: string; canPost?: boolean; goals?: PostGoal[]; records?: { scope: string; goalId: string; userId: string; date: string; amount: number }[]; authHeaders?: () => Record<string, string>; onSaved?: () => Promise<void>; onChanged?: (id: string, reaction: Partial<Activity> | null) => void; nextCursor?: string | null; onMore?: () => Promise<void> };
 const todayKst = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const number = (value: number) => value.toLocaleString("ko-KR", { maximumFractionDigits: 3 });
 
-export default function ActivityFeed({ members = [], selectedAuthor = "", onAuthor, activities, compact = false, loading = false, error = "", viewerId, canPost = false, goals = [], records = [], authHeaders = () => ({}), onSaved, onChanged, nextCursor, onMore }: Props) {
+export default function ActivityFeed({ demo = false, members = [], selectedAuthor = "", onAuthor, activities, compact = false, loading = false, error = "", viewerId, canPost = false, goals = [], records = [], authHeaders = () => ({}), onSaved, onChanged, nextCursor, onMore }: Props) {
   const [open, setOpen] = useState(false), [body, setBody] = useState(""), [photo, setPhoto] = useState<File | null>(null), [preview, setPreview] = useState("");
   const [goalKey, setGoalKey] = useState(""), [amount, setAmount] = useState(""), [date, setDate] = useState(todayKst);
   const [busy, setBusy] = useState(false), [preparing, setPreparing] = useState(false), [message, setMessage] = useState(""), [reactionBusy, setReactionBusy] = useState<string | null>(null);
@@ -46,7 +47,7 @@ export default function ActivityFeed({ members = [], selectedAuthor = "", onAuth
       const form = new FormData(); form.set("id", draftId.current); form.set("body", body); form.set("date", date);
       if (photo) form.set("photo", photo);
       if (selected) { form.set("scope", selected.scope); form.set("goalId", selected.id); form.set("amount", amount); }
-      const response = await fetch("/api/posts", { method: "POST", headers: authHeaders(), body: form });
+      const response = await fetch(plannerPath("/api/posts"), { method: "POST", headers: authHeaders(), body: form });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error || "게시물을 올리지 못했습니다.");
       setOpen(false); setPhoto(null); setBody(""); await onSaved?.();
@@ -58,7 +59,7 @@ export default function ActivityFeed({ members = [], selectedAuthor = "", onAuth
 
     setReactionBusy(id); setMessage("");
     try {
-      const response = await fetch("/api/posts", { method, headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+      const response = await fetch(plannerPath("/api/posts"), { method, headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
       const result = await response.json() as { error?: string; cheers: number; cheered: boolean };
       if (!response.ok) throw new Error(result.error || "처리하지 못했습니다.");
       onChanged?.(id, method === "DELETE" ? null : { cheers: result.cheers, cheered: result.cheered });
@@ -67,9 +68,9 @@ export default function ActivityFeed({ members = [], selectedAuthor = "", onAuth
     finally { setReactionBusy(null); }
   }
   return <section className={`social-section ${compact ? "social-compact" : "social-full"}`} aria-label="모임 게시물">
-    <div className="social-heading"><h2>{compact ? "친구들의 최근 활동" : "친구들의 이야기"}</h2>{compact ? <Link href="/activity">전체 보기</Link> : <button type="button" className="primary-button" disabled={!canPost} onClick={start}><Plus size={18}/> 올리기</button>}</div>
+    <div className="social-heading"><h2>{compact ? "친구들의 최근 활동" : "친구들의 이야기"}</h2>{compact ? <Link href={plannerPath("/activity", demo)}>전체 보기</Link> : <button type="button" className="primary-button" disabled={!canPost} onClick={start}><Plus size={18}/> 올리기</button>}</div>
     {!compact && <nav className="social-author-tabs" aria-label="게시물 작성자 선택"><button type="button" className={!selectedAuthor ? "selected" : ""} aria-pressed={!selectedAuthor} onClick={() => onAuthor?.("")}><span className="social-author-avatar social-author-all"><Users size={24}/></span><span>ALL</span></button>{members.map(person => <button type="button" key={person.userId} className={selectedAuthor === person.userId ? "selected" : ""} aria-pressed={selectedAuthor === person.userId} aria-label={`${person.name}의 게시물 보기`} onClick={() => onAuthor?.(person.userId)}><ProfileAvatar name={person.name} avatar={person.avatar} className="social-author-avatar"/><span>{person.name}</span></button>)}</nav>}
-    {error ? <p className="social-empty">{error}</p> : loading && !activities.length ? <p className="social-empty">게시물을 불러오는 중입니다…</p> : activities.length ? compact ? <div className="social-preview-grid">{activities.slice(0, 3).map(item => <Link key={item.id} href={`/activity#post-${item.id}`} className="social-preview-tile">{item.photoUrl ? <img src={item.photoUrl} alt={item.body || `${item.name}의 사진`} loading="lazy"/> : <div className="social-text-tile"><span>{item.body}</span></div>}<span className="social-preview-caption"><ProfileAvatar name={item.name} avatar={item.avatar} className="social-mini-avatar"/><strong>{item.name}</strong></span></Link>)}</div> : <div className="social-posts">{activities.map(item => <article key={item.id} id={`post-${item.id}`} className="social-post">
+    {error ? <p className="social-empty">{error}</p> : loading && !activities.length ? <p className="social-empty">게시물을 불러오는 중입니다…</p> : activities.length ? compact ? <div className="social-preview-grid">{activities.slice(0, 3).map(item => <Link key={item.id} href={plannerPath(`/activity#post-${item.id}`, demo)} className="social-preview-tile">{item.photoUrl ? <img src={item.photoUrl} alt={item.body || `${item.name}의 사진`} loading="lazy"/> : <div className="social-text-tile"><span>{item.body}</span></div>}<span className="social-preview-caption"><ProfileAvatar name={item.name} avatar={item.avatar} className="social-mini-avatar"/><strong>{item.name}</strong></span></Link>)}</div> : <div className="social-posts">{activities.map(item => <article key={item.id} id={`post-${item.id}`} className="social-post">
       <header className="social-post-header"><ProfileAvatar name={item.name} avatar={item.avatar} className="activity-avatar"/><div><strong>{item.name}</strong><time dateTime={item.createdAt}>{new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(item.createdAt))}{item.updatedAt ? " · 수정됨" : ""}</time></div>{item.userId === viewerId && <PostEditor post={item} authHeaders={authHeaders} onSaved={patch => onChanged?.(item.id, patch)}/>}
       {item.userId === viewerId && <button type="button" className="post-delete" aria-label={`${item.name}의 게시물 휴지통으로 이동`} disabled={reactionBusy === item.id} onClick={() => void action(item.id, "DELETE")}><Trash2 size={17}/></button>}</header>
       {item.photoUrl && <a className="social-post-photo" href={item.photoUrl} target="_blank" rel="noreferrer" aria-label={`${item.name}의 사진 크게 보기`}><img src={item.photoUrl} alt={item.body || `${item.name}의 활동 사진`} loading="lazy"/></a>}

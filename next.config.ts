@@ -18,10 +18,10 @@ const nextConfig: NextConfig = {
           },
         ],
       },
-      {
-        source: "/api/:path*",
+      ...["/api/:path*", "/demo/api/:path*"].map(source => ({
+        source,
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
-      },
+      })),
     ];
   },
 };

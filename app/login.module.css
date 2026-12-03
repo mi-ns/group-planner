@@ -4,3 +4,30 @@
   color: #62626b;
   font-size: 0.8125rem;
 }
+
+.projectFooter {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 24px 28px;
+  border-top: 1px solid #e1e4e8;
+  color: #555b65;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  word-break: keep-all;
+}
+
+.projectFooter p {
+  margin: 0 0 6px;
+}
+
+.projectFooter div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.projectFooter a {
+  color: #105a91;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

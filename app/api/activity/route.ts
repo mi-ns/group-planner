@@ -1,5 +1,5 @@
 import { env } from "@/lib/runtime";
-import { getMemberSession, sameOrigin } from "@/app/member-auth";
+import { getMemberSession, memberPhotoUrl, sameOrigin } from "@/app/member-auth";
 
 export const dynamic = "force-dynamic";
 const DB = env.DB!;
@@ -30,7 +30,7 @@ export async function GET(request: Request) {
       FROM checkins c JOIN goals g ON g.id = c.goal_id JOIN members m ON m.group_id = g.group_id AND m.user_id = g.user_id
       LEFT JOIN activity_media a ON a.scope = 'personal' AND a.goal_id = c.goal_id AND a.user_id = g.user_id AND a.date = c.date WHERE g.deleted_at IS NULL AND g.group_id = ? AND g.visibility = 'group'
     ) ORDER BY createdAt DESC LIMIT ?`).bind(member.groupId, member.groupId, limit).all<Activity>();
-    return json({ activities: rows.results.map(({ photoKey, ...row }) => ({ ...row, hasPhoto: !!photoKey, photoUrl: photoKey ? `/api/activity/photo?scope=${row.scope}&goalId=${encodeURIComponent(row.goalId)}&userId=${encodeURIComponent(row.userId)}&date=${row.date}` : null })) });
+    return json({ activities: rows.results.map(({ photoKey, ...row }) => ({ ...row, hasPhoto: !!photoKey, photoUrl: photoKey ? memberPhotoUrl(`/api/activity/photo?scope=${row.scope}&goalId=${encodeURIComponent(row.goalId)}&userId=${encodeURIComponent(row.userId)}&date=${row.date}`) : null })) });
   } catch (error) { console.error("Activity load failed", error); return json({ error: "활동을 불러오지 못했습니다." }, 503); }
 }
 

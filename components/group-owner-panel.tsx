@@ -1,4 +1,5 @@
 "use client";
+import { plannerPath } from "@/lib/planner-path";
 import {useEffect, useState} from "react";
 import {Crown, KeyRound, Megaphone} from "lucide-react";
 import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription} from "@/components/ui/dialog";
@@ -17,7 +18,7 @@ export default function GroupOwnerPanel({open,viewerId,onOpenChange,group,member
   async function apply(payload: Record<string,unknown>) {
     if(busy)return;setBusy(true);setError("");setStatus("");
     try {
-      const response=await fetch('/api/group-owner',{method:'POST',headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      const response=await fetch(plannerPath('/api/group-owner'),{method:'POST',headers:{...authHeaders(),'Content-Type':'application/json'},body:JSON.stringify(payload)});
       const result=await readApiResponse<{error?:string}>(response);if(!response.ok)throw Error(result.error||"변경하지 못했습니다.");
       setPending(null);if(payload.action==='transfer')onOpenChange(false);await onChanged();setStatus(payload.action==='notice'?(payload.body ? "공지를 저장했습니다." : "공지를 내렸습니다."):payload.action==='kick'?"참여를 해제했습니다. 기존 기록은 보존됩니다.":payload.action==='resetPin'?"PIN을 재설정했습니다. 새 PIN을 해당 모임원에게 알려 주세요. 기존 접속은 해제되었습니다.":payload.action==='setDeputy'?"부방장 권한을 변경했습니다.":"초대 코드를 재발급했습니다.");
     }catch(e){setError(e instanceof Error?e.message:"변경하지 못했습니다.");}finally{setBusy(false);}

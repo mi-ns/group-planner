@@ -1,4 +1,5 @@
 "use client";
+import { plannerPath } from "@/lib/planner-path";
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { BarChart3, CalendarCheck, Flame, Trophy, RotateCw, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
@@ -22,7 +23,7 @@ export default function AnalysisPanel({groupId, viewerId, authHeaders}: {groupId
     async function load() {
       setBusy(true); setError("");
       try {
-        const response = await fetch(`/api/board?groupId=${encodeURIComponent(groupId)}&history=all`, {headers: headers.current(), cache: "no-store", signal: controller.signal});
+        const response = await fetch(plannerPath(`/api/board?groupId=${encodeURIComponent(groupId)}&history=all`), {headers: headers.current(), cache: "no-store", signal: controller.signal});
         const result = await readApiResponse<Data & {error?: string}>(response);
         if (!response.ok) throw new Error(result.error || "분석을 불러오지 못했습니다.");
         if (!controller.signal.aborted) setData(result);

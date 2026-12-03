@@ -1,0 +1,45 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import Dashboard from "@/app/dashboard";
+import { getPublicDemoMember } from "@/app/demo-group";
+import Achievements from "@/components/achievements";
+import WatchLink from "@/components/watch-link";
+import { getBoardForMember } from "@/lib/board-data";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "공용 데모 모임 | 그룹 플래너",
+  description: "로그인 없이 데모 모임에서 공동 목표와 사람별 달성률을 확인하고 활동을 기록해 보세요.",
+};
+
+const screens = ["calendar", "activity", "analysis", "achievements", "watch-link"] as const;
+
+export default async function DemoPage({ params }: { params: Promise<{ screen?: string[] }> }) {
+  const { screen = [] } = await params;
+  const view = screen.length ? screens.find(name => name === screen[0]) : "goals";
+  if (!view || screen.length > 1) notFound();
+
+  const member = await getPublicDemoMember();
+  if (!member) {
+    return (
+      <main className="board-redesign">
+        <h1>데모 모임을 열 수 없습니다</h1>
+        <p>잠시 후 다시 방문해 주세요.</p>
+        <a href="/">그룹 플래너 홈으로</a>
+      </main>
+    );
+  }
+  if (view === "achievements") return <Achievements demo user={member} />;
+  if (view === "watch-link") return <WatchLink demo />;
+
+  const initialBoard = await getBoardForMember(member);
+  return (
+    <Dashboard
+      demo
+      user={{ id: member.userId, groupId: member.groupId, name: member.name }}
+      screen={view}
+      initialBoard={initialBoard}
+    />
+  );
+}

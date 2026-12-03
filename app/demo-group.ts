@@ -1,12 +1,34 @@
 import { env, type D1PreparedStatement } from "@/lib/runtime";
-import { hashPin, newSalt } from "./member-auth";
+import { hashPin, newSalt, type MemberSession } from "./member-auth";
 
 export const DEMO_CODE = "DEMOABCD";
 const GROUP = "course-demo-20261006";
 const START = "2026-08-10T00:00:00.000Z";
+const INITIALIZING = "2026-08-10T00:00:01.000Z";
 const PEOPLE = ["민서", "지우", "서연", "도윤", "하린"];
 const AVATARS = ["dog", "fox", "rabbit", "bear", "penguin"];
 const user = (i: number) => `${GROUP}-member-${i}`;
+let pendingInitialization: Promise<void> | undefined;
+
+export async function getPublicDemoMember(): Promise<MemberSession | null> {
+  const db = env.DB!;
+  const findMember = () => db.prepare(`
+    SELECT m.group_id AS groupId, m.user_id AS userId, m.name
+    FROM members m JOIN groups g ON g.id = m.group_id
+    JOIN member_credentials c ON c.group_id = m.group_id AND c.user_id = m.user_id
+    WHERE g.id = ? AND g.invite_code = ? AND g.created_at <> ? AND m.user_id = ? AND m.name = ?
+      AND g.owner_id <> m.user_id AND m.kicked_at IS NULL AND m.blocked_at IS NULL
+  `).bind(GROUP, DEMO_CODE, INITIALIZING, user(1), PEOPLE[1]).first<MemberSession>();
+
+  const member = await findMember();
+  if (member) return member;
+  const group = await db.prepare("SELECT invite_code AS code, created_at AS createdAt FROM groups WHERE id = ?")
+    .bind(GROUP).first<{ code: string; createdAt: string }>();
+  if (group && (group.code !== DEMO_CODE || group.createdAt !== INITIALIZING)) return null;
+  pendingInitialization ??= ensureDemoGroup().finally(() => { pendingInitialization = undefined; });
+  await pendingInitialization;
+  return findMember();
+}
 
 const ORIGINAL_MESSAGES = ["퇴근 후 가볍게 뛰었어요. 이번 주 목표까지 조금 남았네요!", "잠들기 전에 독서 완료. 조금씩 읽으니 어느새 한 권을 다 읽었어요.", "오늘은 바빠서 영어 공부를 절반만 했어요. 내일 다시 이어갈게요.", "주말 운동 완료! 다음 주에도 꾸준히 해보겠습니다.", "이번 달 두 번째 책 완독. 다음 책도 함께 추천해 주세요."];
 const DEMO_MESSAGES = ["오늘 4km 뛰고 왔다 ㅋㅋ 나가기 전엔 귀찮았는데 막상 뛰니까 좋네", "자기 전에 15쪽 읽음! 근데 재밌어서 조금 더 읽다 잘 듯 ㅋㅋ", "오늘 영어 반밖에 못 했다ㅠ 내일은 일찍 해놔야지", "운동 갔다 옴 ㅋㅋ 다들 주말이라고 누워만 있지 말고 일어나라", "책 한 권 다 읽었다! 다음엔 뭐 읽지? 재밌는 거 있으면 추천 좀", "비 올까 봐 빨리 뛰고 왔는데 집 오니까 바로 비 옴 ㅋㅋ 타이밍 좋았다", "오늘은 카페에서 책 읽었어. 폰 안 보니까 생각보다 많이 읽네", "영어 듣기 했는데 어제보다 좀 들리는 듯? 기분 탓인가 ㅋㅋ", "오늘 운동 쉬려다가 너희 기록 보고 다녀옴 ㅋㅋ", "읽던 책 끝! 마지막 부분 좋아서 다시 읽었어. 너희도 나중에 봐봐", "러닝 끝! 오늘 좀 천천히 뛰었는데 오히려 덜 힘들더라", "졸려서 독서 10쪽만 하고 잔다ㅠ 내일 이어 읽을게", "영어 끝냈다 ㅋㅋ 밀리기 전에 해두니까 편하네", "하체 운동했더니 계단 내려가는 게 더 힘듦 ㅋㅋ", "오늘 책 좀 읽다가 시간 다 갔다. 다들 주말 잘 보내고 있냐", "이번 주 러닝 목표 채웠다! 이제 편하게 쉬어도 되겠지 ㅋㅋ", "독서 완료! 지우 15쪽 성공했다~ 다들 오늘 기록했냐", "오늘 영어 40분 채움! 어제 못 한 거까지 하려니 집중력 바닥 ㅋㅋ", "운동 완료. 가기 싫을 땐 일단 운동복부터 입는 게 답인 듯", "요즘 자기 전에 폰 대신 책 보니까 좋네 ㅋㅋ 오늘도 기록하고 잔다"];
@@ -20,7 +42,7 @@ export async function ensureDemoGroup() {
   const collision = await db.prepare("SELECT id FROM groups WHERE invite_code = ? AND id <> ?").bind(DEMO_CODE, GROUP).first();
   if (collision) throw new Error("Demo invite code already exists");
   await db.prepare("INSERT OR IGNORE INTO groups (id, name, invite_code, owner_id, deputy_id, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(GROUP, "함께 꾸준히 · 과제 시연", DEMO_CODE, user(0), user(1), "2026-08-10T00:00:01.000Z").run();
+    .bind(GROUP, "함께 꾸준히 · 과제 시연", DEMO_CODE, user(0), user(1), INITIALIZING).run();
   for (let i = 0; i < PEOPLE.length; i++) {
     const salt = newSalt();
     await db.batch([

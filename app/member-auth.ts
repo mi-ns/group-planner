@@ -1,11 +1,22 @@
 import { env } from "@/lib/runtime";
 import { cookies, headers } from "next/headers";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 const COOKIE = "harumate_session";
 const SESSION_DAYS = 30;
 const DB = env.DB!;
 
 export type MemberSession = { groupId: string; userId: string; name: string };
+const publicDemoSession = new AsyncLocalStorage<MemberSession>();
+
+// Only the /demo API dispatcher enters this context, after resolving the seed member.
+export function withPublicDemoSession<T>(member: MemberSession, handler: () => T): T {
+  return publicDemoSession.run(member, handler);
+}
+
+export function memberPhotoUrl(path: string) {
+  return publicDemoSession.getStore() ? `/demo${path}` : path;
+}
 
 function hex(bytes: Uint8Array) {
   return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
@@ -23,6 +34,8 @@ export async function hashPin(pin: string, salt: string) {
 export const newSalt = () => randomHex(16);
 
 export async function getMemberSession(): Promise<MemberSession | null> {
+  const demo = publicDemoSession.getStore();
+  if (demo) return demo;
   const authorization = (await headers()).get("authorization");
   const bearer = authorization?.startsWith("Bearer ") ? authorization.slice(7) : null;
   const token = bearer || (await cookies()).get(COOKIE)?.value;
@@ -33,6 +46,7 @@ export async function getMemberSession(): Promise<MemberSession | null> {
 }
 
 export async function createMemberSession(groupId: string, userId: string) {
+  if (publicDemoSession.getStore()) throw new Error("Cannot issue an account session in the public demo");
   const token = randomHex(32);
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
   await DB.prepare("INSERT INTO sessions (token_hash, group_id, user_id, expires_at) VALUES (?, ?, ?, ?)")
@@ -42,6 +56,7 @@ export async function createMemberSession(groupId: string, userId: string) {
 }
 
 export async function clearMemberSession() {
+  if (publicDemoSession.getStore()) throw new Error("Cannot clear an account session in the public demo");
   const authorization = (await headers()).get("authorization");
   const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : (await cookies()).get(COOKIE)?.value;
   if (token) await DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();

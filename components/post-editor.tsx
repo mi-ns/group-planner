@@ -1,4 +1,5 @@
 "use client";
+import { plannerPath } from "@/lib/planner-path";
 import { useEffect, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -12,7 +13,7 @@ export default function PostEditor({ post, authHeaders, onSaved }: {post: Activi
     if (busy || preparing) return; setBusy(true); setError("");
     try {
       const form = new FormData(); form.set("id", post.id); form.set("body", body); form.set("removePhoto", String(remove)); if (photo) form.set("photo", photo);
-      const response = await fetch("/api/posts", {method:"PUT", headers:authHeaders(), body:form}); const result = await response.json() as {body: string; photoUrl: string | null; updatedAt: string; error?: string};
+      const response = await fetch(plannerPath("/api/posts"), {method:"PUT", headers:authHeaders(), body:form}); const result = await response.json() as {body: string; photoUrl: string | null; updatedAt: string; error?: string};
       if (!response.ok) throw new Error(result.error); onSaved({body:result.body, photoUrl:result.photoUrl, updatedAt:result.updatedAt}); setOpen(false); setPhoto(null);
     } catch(e) { setError(e instanceof Error ? e.message : "수정하지 못했습니다."); } finally { setBusy(false); }
   }

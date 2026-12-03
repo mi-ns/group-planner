@@ -1,5 +1,5 @@
 import { env } from "@/lib/runtime";
-import { sameOrigin } from "@/app/member-auth";
+import { memberPhotoUrl, sameOrigin } from "@/app/member-auth";
 import { postDb as DB, postMember, postVisibility, visiblePost } from "@/lib/posts-server";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
       WHERE p.group_id = ? AND ${postVisibility} AND (? IS NULL OR p.user_id = ?) AND (? IS NULL OR p.created_at < ? OR (p.created_at = ? AND p.id < ?))
       ORDER BY p.created_at DESC, p.id DESC LIMIT 31`).bind(member.userId, member.groupId, author, author, before, before, before, beforeId).all<Record<string, unknown>>();
     const more = rows.results.length > 30, page = rows.results.slice(0, 30);
-    return json({ activities: page.map(({ photoKey, ...row }) => ({ ...row, cheered: !!row.cheered, photoUrl: photoKey ? `/api/posts/photo?id=${row.id}${row.updatedAt ? `&v=${encodeURIComponent(String(row.updatedAt))}` : ""}` : null })), nextCursor: more ? `${page.at(-1)?.createdAt}|${page.at(-1)?.id}` : null });
+    return json({ activities: page.map(({ photoKey, ...row }) => ({ ...row, cheered: !!row.cheered, photoUrl: photoKey ? memberPhotoUrl(`/api/posts/photo?id=${row.id}${row.updatedAt ? `&v=${encodeURIComponent(String(row.updatedAt))}` : ""}`) : null })), nextCursor: more ? `${page.at(-1)?.createdAt}|${page.at(-1)?.id}` : null });
   } catch (error) { console.error("Posts load failed", error); return json({ error: "게시물을 불러오지 못했습니다." }, 503); }
 }
 
@@ -131,7 +131,7 @@ export async function PUT(request: Request) {
     if (!result.meta.changes) { if (photoKey) await env.BUCKET!.delete(photoKey); return json({ error: "게시물이 삭제되었습니다." }, 409); }
     photoKey = null;
     if (post.photoKey && post.photoKey !== nextKey) await env.BUCKET!.delete(post.photoKey).catch(error => console.error("Old photo cleanup", error));
-    return json({ ok: true, body, updatedAt, photoUrl: nextKey ? `/api/posts/photo?id=${id}&v=${encodeURIComponent(updatedAt)}` : null });
+    return json({ ok: true, body, updatedAt, photoUrl: nextKey ? memberPhotoUrl(`/api/posts/photo?id=${id}&v=${encodeURIComponent(updatedAt)}`) : null });
   } catch (error) {
     if (photoKey) await env.BUCKET!.delete(photoKey).catch(() => {});
     console.error("Post edit failed", error); return json({ error: "수정하지 못했습니다. 입력 내용은 유지됩니다." }, 503);

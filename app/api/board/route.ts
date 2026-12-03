@@ -1,10 +1,10 @@
 import { env } from "@/lib/runtime";
+import { getBoardForMember, todayKst } from "@/lib/board-data";
 import { getMemberSession, sameOrigin } from "@/app/member-auth";
 
 export const dynamic = "force-dynamic";
 const DB = env.DB!;
 const json = (data: unknown, status = 200) => Response.json(data, { status });
-type Row = Record<string, string | number>;
 
 async function removeActivityPhotos(scope: "shared" | "personal", goalId: string, userId?: string, date?: string) {
   const filter = userId && date ? " AND user_id = ? AND date = ?" : "";
@@ -20,9 +20,6 @@ function validEventDate(value: string | null) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function todayKst() {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-}
 async function membership(groupId: string, userId: string) {
   return DB.prepare("SELECT 1 FROM members WHERE group_id = ? AND user_id = ? AND kicked_at IS NULL").bind(groupId, userId).first();
 }
@@ -31,56 +28,12 @@ export async function GET(request: Request) {
   try {
     const user = await getMemberSession();
     if (!user) return json({ error: "로그인이 필요합니다." }, 401);
-    const groupId = new URL(request.url).searchParams.get("groupId") || user.groupId;
+    const params = new URL(request.url).searchParams;
+    const groupId = params.get("groupId") || user.groupId;
     if (groupId !== user.groupId) return json({ error: "이 모임에 참여하지 않았습니다." }, 403);
-    // Demo initialization and legacy repairs run through ensureDemoGroup at
-    // sign-in. Reading the board must not repeat writes or PIN migration work.
-    const requestedMonth = new URL(request.url).searchParams.get("month") || todayKst().slice(0, 7);
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)) return json({ error: "달력 월을 확인해 주세요." }, 400);
-    const fullHistory = new URL(request.url).searchParams.get("history") === "all";
-    const historyStart = fullHistory ? "0000-01-01" : new Date(Date.now() - 40 * 86400000).toISOString().slice(0, 10);
-    const monthStart = `${requestedMonth}-01`;
-    const [year, month] = requestedMonth.split("-").map(Number);
-    const monthEnd = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
-    const firstDay = new Date(`${monthStart}T00:00:00Z`);
-    firstDay.setUTCDate(firstDay.getUTCDate() - ((firstDay.getUTCDay() + 6) % 7));
-    const calendarStart = firstDay.toISOString().slice(0, 10);
-    const [groupRows, notice, members, goals, checkins, sharedGoals, sharedParticipants, sharedCheckins, calendarShared, calendarPersonal, linkedMembers] = await Promise.all([
-      DB.prepare("SELECT g.id, g.name, g.invite_code AS inviteCode, g.owner_id AS ownerId, g.deputy_id AS deputyId FROM groups g WHERE g.id = ?").bind(groupId).all<Row>(),
-      DB.prepare("SELECT body, author_id AS authorId, updated_at AS updatedAt FROM group_notices WHERE group_id = ?").bind(groupId).first(),
-      DB.prepare("SELECT user_id AS userId, name, avatar, stamp_shapes AS stampShapes FROM members WHERE group_id = ? AND kicked_at IS NULL ORDER BY joined_at").bind(groupId).all<Row>(),
-      DB.prepare("SELECT id, user_id AS userId, title, icon, memo, period, COALESCE(target_value, target) AS target, unit, visibility, created_at AS createdAt FROM goals WHERE deleted_at IS NULL AND group_id = ? AND (visibility = 'group' OR user_id = ?) ORDER BY created_at DESC").bind(groupId, user.userId).all<Row>(),
-      DB.prepare("SELECT c.goal_id AS goalId, c.date, c.amount, c.performed_at AS performedAt FROM checkins c JOIN goals g ON g.id = c.goal_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND (g.visibility = 'group' OR g.user_id = ?) AND c.date >= ?").bind(groupId, user.userId, historyStart).all<Row>(),
-      DB.prepare("SELECT id, creator_id AS creatorId, title, icon, memo, period, event_date AS eventDate, COALESCE(target_value, target) AS target, unit, created_at AS createdAt FROM shared_goals WHERE deleted_at IS NULL AND group_id = ? ORDER BY created_at DESC").bind(groupId).all<Row>(),
-      DB.prepare("SELECT p.goal_id AS goalId, p.user_id AS userId, COALESCE(p.target_value, p.target) AS target, p.joined_at AS joinedAt, m.name FROM shared_participants p JOIN shared_goals g ON g.id = p.goal_id JOIN members m ON m.group_id = g.group_id AND m.user_id = p.user_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND m.kicked_at IS NULL ORDER BY p.joined_at").bind(groupId).all<Row>(),
-      DB.prepare("SELECT c.goal_id AS goalId, c.user_id AS userId, c.date, c.amount, c.performed_at AS performedAt FROM shared_checkins c JOIN shared_goals g ON g.id = c.goal_id JOIN shared_participants p ON p.goal_id = c.goal_id AND p.user_id = c.user_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND (g.period = 'meeting' OR c.date >= ?)").bind(groupId, historyStart).all<Row>(),
-      DB.prepare("SELECT 'shared' AS scope, c.goal_id AS goalId, c.user_id AS userId, m.name, g.title, g.period, g.unit, c.date, c.amount, c.performed_at AS performedAt FROM shared_checkins c JOIN shared_goals g ON g.id = c.goal_id JOIN members m ON m.group_id = g.group_id AND m.user_id = c.user_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND c.date >= ? AND c.date < ? ORDER BY c.date, c.performed_at").bind(groupId, fullHistory ? "0000-01-01" : calendarStart, fullHistory ? `${todayKst()}T` : monthEnd).all<Row>(),
-      DB.prepare("SELECT 'personal' AS scope, c.goal_id AS goalId, g.user_id AS userId, m.name, g.title, g.period, g.unit, c.date, c.amount, c.performed_at AS performedAt FROM checkins c JOIN goals g ON g.id = c.goal_id JOIN members m ON m.group_id = g.group_id AND m.user_id = g.user_id WHERE g.deleted_at IS NULL AND g.group_id = ? AND (g.visibility = 'group' OR g.user_id = ?) AND c.date >= ? AND c.date < ? ORDER BY c.date, c.performed_at").bind(groupId, user.userId, fullHistory ? "0000-01-01" : calendarStart, fullHistory ? `${todayKst()}T` : monthEnd).all<Row>(),
-      DB.prepare("SELECT DISTINCT l.user_id AS userId FROM watch_links l JOIN members m ON m.group_id=l.group_id AND m.user_id=l.user_id JOIN goals g ON g.id=l.goal_id WHERE l.group_id=? AND l.expires_at>? AND m.kicked_at IS NULL AND m.blocked_at IS NULL AND g.deleted_at IS NULL").bind(groupId, new Date().toISOString()).all<{ userId: string }>(),
-    ]);
-    const starterAvatars: Record<string, string> = { "재호": "fox", "도윤": "penguin", "민준": "bear", "지호": "rabbit" };
-    const characterOptions = ["fox", "penguin", "bear", "rabbit"];
-    let memberIndex = 0;
-    const visibleMembers = members.results.map<Record<string, unknown>>(member => {
-      let stampShapes = null;
-      try { stampShapes = member.stampShapes ? JSON.parse(String(member.stampShapes)) : null; } catch { /* Use default shapes for older preferences. */ }
-      // Preserve the old avatar alias without modifying stored profiles on GET.
-      member = { ...member, avatar: member.avatar === "snoopy" ? "dog" : member.avatar, stampShapes };
-      if (String(member.name).startsWith("방문자-")) return member;
-      const fallback = groupId === "2633d297-2490-45ef-85e5-a00602faea22"
-        ? starterAvatars[String(member.name)]
-        : characterOptions[memberIndex % characterOptions.length];
-      memberIndex++;
-      return { ...member, avatar: member.avatar || fallback || null };
-    });
-    // Keep join order within each role; sort after assigning fallback avatars.
-    const groups = groupRows.results;
-    const group = groups.find(group => group.id === groupId);
-    const memberPriority = (userId: unknown) => userId === user.userId ? 0 : userId === group?.ownerId ? 1 : userId === group?.deputyId ? 2 : 3;
-    visibleMembers.sort((a, b) => memberPriority(a.userId) - memberPriority(b.userId));
-    const memberOrder = new Map(visibleMembers.map((member, index) => [member.userId, index]));
-    sharedParticipants.results.sort((a, b) => (memberOrder.get(a.userId) ?? Infinity) - (memberOrder.get(b.userId) ?? Infinity));
-    return json({ groups, notice, linkedUserIds: linkedMembers.results.map(m => m.userId), members: visibleMembers, goals: goals.results, checkins: checkins.results, sharedGoals: sharedGoals.results, sharedParticipants: sharedParticipants.results, sharedCheckins: sharedCheckins.results, calendarRecords: [...calendarShared.results, ...calendarPersonal.results], today: todayKst() });
+    const month = params.get("month");
+    if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ error: "달력 월을 확인해 주세요." }, 400);
+    return json(await getBoardForMember(user, month || undefined, params.get("history") === "all"));
   } catch (error) {
     console.error("Board load failed", error);
     return json({ error: "현황을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." }, 503);

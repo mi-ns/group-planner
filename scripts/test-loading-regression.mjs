@@ -8,6 +8,7 @@ import { resolve, dirname } from 'node:path';
 import { SourceTextModule, SyntheticModule, createContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import ts from 'typescript';
+import * as zod from 'zod';
 
 const root = resolve(import.meta.dirname, '..');
 const sql = new DatabaseSync(':memory:');
@@ -43,7 +44,9 @@ function synthetic(name, exports) {
   modules.set(name, mod);
   return mod;
 }
+synthetic('zod', zod);
 synthetic('@/lib/runtime', { env: { DB: db, BUCKET: { delete: async () => {} } } });
+modules.set(resolve(root, 'lib/runtime.ts'), modules.get('@/lib/runtime'));
 synthetic('next/headers', {
   headers: async () => requestHeaders,
   cookies: async () => ({
@@ -52,22 +55,30 @@ synthetic('next/headers', {
     delete: () => { cookie = ''; },
   }),
 });
-async function load(name, source) {
+function load(name, source) {
   if (modules.has(name)) return modules.get(name);
   const mod = new SourceTextModule(ts.transpileModule(source ?? readFileSync(name, 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText, { context, identifier: name });
   modules.set(name, mod);
-  await mod.link(async (specifier, parent) => {
-    if (modules.has(specifier)) return modules.get(specifier);
-    if (specifier.startsWith('node:')) return synthetic(specifier, await import(specifier));
-    let file = specifier.startsWith('@/') ? resolve(root, specifier.slice(2)) : resolve(dirname(parent.identifier), specifier);
-    if (!file.endsWith('.ts')) file += '.ts';
-    return load(file);
-  });
   return mod;
 }
-async function api(path, source) { const mod = await load(resolve(root, path), source); await mod.evaluate(); return mod.namespace; }
+async function linkDependency(specifier, parent) {
+  if (modules.has(specifier)) return modules.get(specifier);
+  if (specifier.startsWith('node:')) {
+    const exports = await import(specifier);
+    return modules.get(specifier) ?? synthetic(specifier, exports);
+  }
+  let file = specifier.startsWith('@/') ? resolve(root, specifier.slice(2)) : resolve(dirname(parent.identifier), specifier);
+  if (!file.endsWith('.ts')) file += '.ts';
+  return load(file);
+}
+async function api(path, source) {
+  const mod = load(resolve(root, path), source);
+  if (mod.status === 'unlinked') await mod.link(linkDependency);
+  await mod.evaluate();
+  return mod.namespace;
+}
 const member = await api('app/api/member/route.ts');
 const board = await api('app/api/board/route.ts');
 const watch = await api('app/api/watch-link/route.ts');
@@ -135,6 +146,20 @@ if (oldCount) console.log(`Board SQL calls: ${oldCount} → ${newCount}; demo ma
 const created = await member.POST(post('/api/member', { action: 'create', groupName: 'Regression only', nickname: 'Tester', pin: '5678' }));
 assert.equal(created.status, 200);
 const regular = (await created.json()).member;
+const demoApi = await api('app/demo/api/[...path]/route.ts');
+const demoMemberPath = { params: Promise.resolve({ path: ['member'] }) };
+const personalCookie = cookie;
+const [personalAccount, demoAccount] = await Promise.all([
+  member.GET().then(response => response.json()),
+  demoApi.GET(new Request(base + '/demo/api/member'), demoMemberPath).then(response => response.json()),
+]);
+assert.equal(personalAccount.member.userId, regular.userId);
+assert.equal(demoAccount.member.userId, demo + '-member-1');
+assert.equal((await demoApi.POST(post('/demo/api/member', { action: 'logout' }), demoMemberPath)).status, 405);
+assert.equal(cookie, personalCookie);
+assert.equal((await (await member.GET()).json()).member.userId, regular.userId);
+console.log('PASS: the shared demo and a signed-in personal account stay isolated across concurrent requests');
+
 let r = await board.POST(post('/api/board', { action: 'addGoal', groupId: regular.groupId, title: '테스트 러닝', period: 'daily', target: 2.5, unit: 'km', visibility: 'private' }));
 assert.equal(r.status, 200);
 const goal = (await (await getBoard()).json()).goals[0];
