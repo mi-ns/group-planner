@@ -1,3 +1,13 @@
+.introDescription {
+  max-width: 30em;
+  margin: 12px 0 0;
+  color: #515963;
+  font-size: clamp(0.8125rem, 1.2vw, 1rem);
+  line-height: 1.6;
+  word-break: keep-all;
+  text-wrap: pretty;
+}
+
 .credit {
   margin-inline-start: auto;
   padding-inline-start: 12px;

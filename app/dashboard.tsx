@@ -498,7 +498,12 @@ export default function Dashboard({ user, screen: initialScreen = "goals", demo 
   }
   const postRecords = [...board.calendarRecords, ...board.sharedCheckins.map(c => ({ ...c, scope: "shared" })), ...board.checkins.map(c => ({ ...c, scope: "personal", userId: member?.id ?? "" }))];
 
-  if (!member || member.name.startsWith("방문자-")) return <div className="login-shell"><header className="login-header"><a className="brand" href="/"><span className="brand-symbol"><Check size={19} strokeWidth={3}/></span><span>그룹 플래너</span></a><small className={loginStyles.credit}>기획·제작 minseo</small></header><main className="login-page"><section className="login-intro" aria-label="그룹 플래너 소개"><h2>스터디·운동 모임에서<br/>같은 목표를 각자의 속도로 이뤄요</h2><img className="login-illustration" src="/login-illustration.webp" alt="동물 친구들의 목표 진행도와 별·하트 스탬프가 있는 달력" width={1280} height={1280} fetchPriority="high"/></section><section className="login-card"><h1>{dialog === "createGroup" ? "새 모임 만들기" : "모임에 로그인"}</h1><p className="login-description">{dialog === "createGroup" ? "새 모임을 만들고 친구들과 목표를 공유하세요." : "모임 코드·닉네임·PIN으로 시작하세요."}</p>
+  if (!member || member.name.startsWith("방문자-")) return <div className="login-shell"><header className="login-header"><a className="brand" href="/"><span className="brand-symbol"><Check size={19} strokeWidth={3}/></span><span>그룹 플래너</span></a><small className={loginStyles.credit}>기획·제작 minseo</small></header><main className="login-page"><section className="login-intro" aria-label="그룹 플래너 소개">
+      <div>
+        <h2>함께 계획하고,<br/>각자의 활동을 기록해요</h2>
+        <p className={loginStyles.introDescription}>스터디나 운동 모임에서 각자 목표량을 정하고, 서로의 달성률을 한눈에 확인해요.</p>
+      </div>
+      <img className="login-illustration" src="/login-illustration.webp" alt="동물 친구들의 목표 진행도와 별·하트 스탬프가 있는 달력" width={1280} height={1280} fetchPriority="high"/></section><section className="login-card"><h1>{dialog === "createGroup" ? "새 모임 만들기" : "모임에 로그인"}</h1><p className="login-description">{dialog === "createGroup" ? "새 모임을 만들고 친구들과 목표를 공유하세요." : "모임 코드·닉네임·PIN으로 시작하세요."}</p>
       <div className="demo-connect-card">
         <strong>그룹 플래너 미리 체험하기</strong>
         <p>로그인 없이 데모 모임에서 활동을 기록하고, 사람마다 다른 목표량과 달성률을 확인해 보세요.</p>
