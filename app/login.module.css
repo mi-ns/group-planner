@@ -1,0 +1,21 @@
+.credit {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  color: #62626b;
+  font-size: 0.8125rem;
+}
+
+.exampleLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  color: #245a92;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.exampleLink:hover {
+  color: #133c68;
+}

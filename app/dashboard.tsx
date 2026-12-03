@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
+import loginStyles from "./login.module.css";
 import { ArrowRight, Bell, Camera, Check, Copy, LockKeyhole, Pencil, Plus, RotateCw, Sparkles, Trash2, Users, X, Megaphone, Crown } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -464,8 +466,19 @@ export default function Dashboard({ user, screen: initialScreen = "goals" }: { u
   }
   const postRecords = [...board.calendarRecords, ...board.sharedCheckins.map(c => ({ ...c, scope: "shared" })), ...board.checkins.map(c => ({ ...c, scope: "personal", userId: member?.id ?? "" }))];
 
-  if (!member || member.name.startsWith("방문자-")) return <div className="login-shell"><header className="login-header"><a className="brand" href="/"><span className="brand-symbol"><Check size={19} strokeWidth={3}/></span><span>그룹 플래너</span></a></header><main className="login-page"><section className="login-intro" aria-label="그룹 플래너 소개"><h2>함께 계획하고,<br/>각자의 활동을 기록해요</h2><img className="login-illustration" src="/login-illustration.webp" alt="동물 친구들의 목표 진행도와 별·하트 스탬프가 있는 달력" width={1280} height={1280} fetchPriority="high"/></section><section className="login-card"><h1>{dialog === "createGroup" ? "새 모임 만들기" : "모임에 로그인"}</h1><p className="login-description">{dialog === "createGroup" ? "새 모임을 만들고 친구들과 목표를 공유하세요." : "모임 코드·닉네임·PIN으로 시작하세요."}</p>
-    {dialog !== "createGroup" && <div className="demo-connect-card"><strong>그룹 플래너 미리 체험하기</strong><p>데모 모임 코드: <b>DEMOABCD</b></p><p>별도의 정보 입력 없이 예시 모임에서 목표, 활동 기록, 달력과 AI 리포트를 체험해 보세요. 공용 시연 계정(부방장 지우)으로 연결되며 입력 내용은 다른 방문자에게도 보입니다.</p><button type="button" className="primary-button form-submit" onClick={openDemoConnection} disabled={saving}><Sparkles size={17}/> {saving ? "연결 중…" : "로그인 없이 데모 체험하기"}</button></div>}
+  if (!member || member.name.startsWith("방문자-")) return <div className="login-shell"><header className="login-header"><a className="brand" href="/"><span className="brand-symbol"><Check size={19} strokeWidth={3}/></span><span>그룹 플래너</span></a><small className={loginStyles.credit}>기획·제작 mi-ns</small></header><main className="login-page"><section className="login-intro" aria-label="그룹 플래너 소개"><h2>함께 계획하고,<br/>각자의 활동을 기록해요</h2><img className="login-illustration" src="/login-illustration.webp" alt="동물 친구들의 목표 진행도와 별·하트 스탬프가 있는 달력" width={1280} height={1280} fetchPriority="high"/></section><section className="login-card"><h1>{dialog === "createGroup" ? "새 모임 만들기" : "모임에 로그인"}</h1><p className="login-description">{dialog === "createGroup" ? "새 모임을 만들고 친구들과 목표를 공유하세요." : "모임 코드·닉네임·PIN으로 시작하세요."}</p>
+    {dialog !== "createGroup" && (
+      <div className="demo-connect-card">
+        <Link className={loginStyles.exampleLink} href="/example">
+          예시 모임 둘러보기 <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+        <p>공동 목표와 멤버별 달성률을 바로 확인할 수 있어요.</p>
+        <button type="button" className="primary-button form-submit" onClick={openDemoConnection} disabled={saving}>
+          <Sparkles size={17} aria-hidden="true" /> {saving ? "연결 중…" : "로그인 없이 데모 체험하기"}
+        </button>
+        <p>데모 모임 코드: <b>DEMOABCD</b> · 공용 시연 계정(부방장 지우)에서 입력한 기록은 다른 방문자에게도 보입니다.</p>
+      </div>
+    )}
     <form onSubmit={e => { e.preventDefault(); void (dialog === "createGroup" ? createGroup() : connectExisting()); }}>
       {dialog === "createGroup" ? <label>모임 이름<input autoFocus required maxLength={40} value={newGroupName} onChange={e => setNewGroupName(e.target.value)} placeholder="예: 우리의 루틴"/></label> : <label>모임 코드<input autoFocus required maxLength={10} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="8~10자리 영문·숫자 코드" autoComplete="off"/></label>}
       <label>닉네임<input required maxLength={20} value={nickname} onChange={e => setNickname(e.target.value)} autoComplete="username" placeholder="닉네임을 입력하세요"/><small className="privacy-hint">모임 내 사용자 식별과 기록 공유에 사용됩니다.</small></label><div className="login-pin-row"><label>개인 PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4,12}" minLength={4} maxLength={12} autoComplete="current-password" value={pin} onChange={e => setPin(e.target.value)} placeholder="숫자 4~12자리"/><small className="privacy-hint">본인 인증에 사용되며 해시 형태로 저장됩니다.</small></label></div>
