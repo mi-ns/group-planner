@@ -55,6 +55,7 @@ export default function WatchLink() {
     <a href="/">← 그룹 플래너</a>
     <h1 style={{fontSize:30,fontWeight:750,marginTop:24}}>기기 데이터 연동</h1>
     <p>기기에서 가져올 데이터와 그룹 플래너에 반영할 목표를 확인하세요.</p>
+    <p className="privacy-hint">선택한 기기의 걸음수 또는 운동 완료 기록을 목표 달성 관리에 사용합니다. 공동 목표에 연결하면 모임원에게 공유되며, 연결 해제 이후에도 기존 기록은 유지됩니다. <a href="/privacy" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a></p>
     <p style={{color:'#64748b'}}>현재 걸음수 전송과 운동 완료 기록을 지원합니다. 아래 항목 선택은 설정 화면을 바꾸며, 단축어의 전송 항목이나 자동화를 켜고 끄지는 않습니다.</p>
     {status?.mode==='live'&&<button style={button} onClick={()=>{setPreview(!preview);setMessage('');}}>{preview?'내 연결 설정으로 돌아가기':'설정 화면 미리보기'}</button>}
     <section style={{...card,background:demo?'#fff8e7':'#f2f6ff'}} aria-label="연결 상태">

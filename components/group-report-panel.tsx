@@ -58,6 +58,7 @@ export default function GroupReportPanel({ groupId, today, authHeaders }: { grou
         <div><strong>{label}</strong><small>{window.partial ? "기간 종료 후 확인할 수 있습니다" : "종료된 기간 · 한국 시간 기준"}</small></div>
         <button type="button" aria-label={`다음 ${reportLabels[range]} 리포트`} disabled={reportWindow(range, nextAnchor, today).partial} onClick={() => change(range, nextAnchor)}><ChevronRight size={20}/></button>
       </div>
+      <p className="privacy-hint">AI 해설 생성 시 모임의 공개 목표와 달성 기록에서 집계한 정보가 OpenAI API로 전달될 수 있습니다. 비공개 목표, PIN, 사진, 원문 게시글은 AI 입력에 포함하지 않습니다. <a href="/privacy" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a></p>
       <button type="button" className={styles.generate} disabled={busy || window.partial} onClick={() => void generate()}>{busy ? <LoaderCircle size={17} className={styles.spin}/> : <Sparkles size={17}/>} {busy ? "기록을 읽고 결산하는 중…" : window.partial ? "기간 종료 후 생성 가능" : report ? "최신 기록으로 다시 보기" : `${reportLabels[range]} 리포트 만들기`}</button>
     </div>
     {busy && <p className={styles.status} role="status">기록을 모아 멤버별 해설을 준비하고 있습니다. 잠시만 기다려 주세요.</p>}
