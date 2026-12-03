@@ -90,6 +90,8 @@ function snapshot() {
 }
 
 assert.equal((await getBoard()).status, 401);
+assert.equal((await (await watch.GET()).json()).mode, 'preview');
+assert.equal((await watch.POST(post('/api/watch-link', {}))).status, 401);
 await join('지우');
 const wrongPin = await member.POST(post('/api/member', { action: 'join', code: 'DEMOABCD', nickname: '지우', pin: '1111' }));
 assert.equal(wrongPin.status, 401);
@@ -146,8 +148,9 @@ assert.equal(Number(sql.prepare('SELECT COUNT(*) AS n FROM checkins WHERE goal_i
 console.log('PASS: normal room creation, PIN login, private goal creation, decimal records, soft delete preserves history');
 
 await join('지우');
-assert.equal((await (await watch.GET()).json()).mode, 'preview');
-assert.equal((await watch.POST(post('/api/watch-link', {}))).status, 403);
+assert.equal((await (await watch.GET()).json()).mode, 'live');
+assert.equal((await watch.POST(post('/api/watch-link', {}))).status, 200);
+assert.equal((await (await watch.GET()).json()).linked, true);
 await join('민서', '987654');
 r = await watch.POST(post('/api/watch-link', {}));
 assert.equal(r.status, 200);
@@ -163,7 +166,7 @@ assert.equal((await (await sendSteps(2000, 0)).json()).steps, 4500);
 const ownerBoard = await (await getBoard()).json();
 assert.ok(ownerBoard.goals.some(g => g.title === '하루 7,000보'));
 assert.ok(ownerBoard.checkins.some(c => c.amount === 4500));
-console.log('PASS: demo preview restrictions, admin watch connection, workout deduplication, cumulative steps and stale-sample handling');
+console.log('PASS: anonymous watch preview, demo member and admin watch connections, workout deduplication, cumulative steps and stale-sample handling');
 
 // Sign-in retains the old seed repair path and never restores deleted examples.
 sql.prepare('UPDATE shared_goals SET deleted_at=? WHERE id=?').run('2026-11-16', demo + '-extras-stretch');
