@@ -1,5 +1,6 @@
 "use client";
 
+import { resetDemoTabForEntry } from "@/lib/demo-tab";
 import { demoClientRequest } from "@/lib/demo-client-request";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -84,7 +85,9 @@ type DashboardProps = {
 function DemoEntryLink({ className = "primary-button form-submit" }: { className?: string }) {
   // A full navigation lets the entry redirect set the browser's demo cookie before rendering.
   // eslint-disable-next-line @next/next/no-html-link-for-pages
-  return <a href="/demo" className={className}><Sparkles size={17} aria-hidden="true" /> 데모 모임 열기</a>;
+  return <a href="/demo" className={className} data-demo-start onClick={event => {
+    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) resetDemoTabForEntry();
+  }}><Sparkles size={17} aria-hidden="true" /> 데모 모임 열기</a>;
 }
 
 function ProjectFooter() {

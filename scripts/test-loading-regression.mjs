@@ -93,9 +93,9 @@ async function demoDocument(storage, navigation = 'navigate', path = '/demo') {
   const listeners = new Map();
   const location = new URL(path, 'https://planner.test');
   class LinkElement {
-    constructor(href) { this.href = new URL(href, location).href; }
+    constructor(href, homeEntry) { this.href = new URL(href, location).href; this.homeEntry = homeEntry; }
     closest() { return this; }
-    hasAttribute() { return false; }
+    hasAttribute(key) { return key === 'data-demo-start' && this.homeEntry; }
   }
   const page = createContext({
     crypto: webcrypto, URL, location, Element: LinkElement,
@@ -112,6 +112,11 @@ async function demoDocument(storage, navigation = 'navigate', path = '/demo') {
   return {
     tab: mod.namespace.startDemoTab(),
     click: path => listeners.get('click')({ button: 0, target: new LinkElement(path) }),
+    reenterFromHome() {
+      location.pathname = '/'; // Next Link reached home without replacing window listeners.
+      mod.namespace.resetDemoTabForEntry();
+      listeners.get('click')({ button: 0, target: new LinkElement('/demo', true) });
+    },
   };
 }
 const tabStorage = new Map();
@@ -123,6 +128,10 @@ assert.notEqual(openedFromTab.tab, firstDocument.tab, 'A newly opened tab must d
 firstDocument.click('/demo/calendar');
 assert.equal((await demoDocument(tabStorage, 'navigate', '/demo/calendar')).tab, firstDocument.tab);
 assert.notEqual((await demoDocument(tabStorage)).tab, firstDocument.tab, 'A direct new entry must start from the source');
+const softExitStorage = new Map();
+const softExitVisit = await demoDocument(softExitStorage);
+softExitVisit.reenterFromHome();
+assert.notEqual((await demoDocument(softExitStorage)).tab, softExitVisit.tab, 'Actual home CTA must not hand off the previous demo');
 console.log('PASS: new browser documents, copied opener storage, reloads and same-tab calendar navigation');
 
 const member = await api('app/api/member/route.ts');

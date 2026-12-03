@@ -56,4 +56,3 @@ export default function AchievementView({ summary, demo = false }: { summary: Ac
     </ul></details>
   </main>;
 }
-

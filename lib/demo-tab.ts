@@ -16,6 +16,18 @@ export function withDemoTab(path: string, tabId: string | null | undefined = act
   return url.pathname + url.search + url.hash;
 }
 
+// A home CTA can be reached through Next's client navigation while the demo's
+// previous click listener is still installed on this same document.
+export function resetDemoTabForEntry() {
+  activeTab = undefined;
+  try {
+    sessionStorage.removeItem(storageKey);
+    sessionStorage.removeItem(handoffKey);
+  } catch {
+    // The destination shows its storage-permission message if storage is blocked.
+  }
+}
+
 export function startDemoTab(): string {
   if (activeTab) return activeTab;
   const saved = sessionStorage.getItem(storageKey);
@@ -36,7 +48,8 @@ export function startDemoTab(): string {
     const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>("a[href]");
     if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
     const to = new URL(link.href);
-    if (to.origin === location.origin && /^\/demo(?:\/(?:calendar|activity|analysis|achievements|watch-link))?\/?$/.test(to.pathname) &&
+    if (!link.hasAttribute("data-demo-start") && /^\/demo(?:\/|$)/.test(location.pathname) &&
+        to.origin === location.origin && /^\/demo(?:\/(?:calendar|activity|analysis|achievements|watch-link))?\/?$/.test(to.pathname) &&
         (to.pathname !== location.pathname || to.search !== location.search || !to.hash)) {
       sessionStorage.setItem(handoffKey, to.pathname + to.search);
     } else {
